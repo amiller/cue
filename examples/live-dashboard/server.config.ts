@@ -1,7 +1,7 @@
 import {
   MappedActionTool,
   CueHarness,
-  SemanticModel,
+  LLMProvider,
   TimeHeartbeat,
   Triggers,
   WordCountHeartbeat
@@ -10,8 +10,8 @@ import type { CueServerConfig } from "../../packages/server/src/index.js";
 
 const TOOL_NAME = "room.display_conversation_brief";
 
-class RollingDashboardModel implements SemanticModel {
-  infer({ state, heartbeat, tools }: Parameters<SemanticModel["infer"]>[0]) {
+class RollingDashboardProvider implements LLMProvider {
+  infer({ state, heartbeat, tools }: Parameters<LLMProvider["infer"]>[0]) {
     if (!tools.some((tool) => tool.name === TOOL_NAME)) {
       return [{ tool: "observe.pass", arguments: { reason: "Dashboard update is not eligible." } }];
     }
@@ -66,7 +66,7 @@ export default {
       programs: [
         {
           name: "rolling-dashboard",
-          model: new RollingDashboardModel(),
+          llmProvider: new RollingDashboardProvider(),
           allowedTools: [TOOL_NAME],
           triggers: [Triggers.onHeartbeat("word_count", "time")]
         }

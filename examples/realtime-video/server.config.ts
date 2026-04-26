@@ -4,7 +4,7 @@ import {
   PunctuationHeartbeat,
   PromptAssembler,
   CueHarness,
-  SemanticModel,
+  LLMProvider,
   SilenceHeartbeat,
   TimeHeartbeat,
   Triggers,
@@ -14,7 +14,7 @@ import type { CueServerConfig } from "../../packages/server/src/index.js";
 
 const TOOL_NAME = "video.update_realtime_prompt";
 
-class RealtimeVideoPromptModel implements SemanticModel {
+class RealtimeVideoPromptProvider implements LLMProvider {
   private readonly resetWords = ["reset", "new scene", "cut to", "switch to"];
   private readonly assembler = new PromptAssembler({
     system:
@@ -35,7 +35,7 @@ class RealtimeVideoPromptModel implements SemanticModel {
     maxUserChars: 5000
   });
 
-  infer({ programName, state, heartbeat, observation, tools }: Parameters<SemanticModel["infer"]>[0]) {
+  infer({ programName, state, heartbeat, observation, tools }: Parameters<LLMProvider["infer"]>[0]) {
     if (!tools.some((tool) => tool.name === TOOL_NAME)) {
       return [{ tool: "observe.pass", arguments: { reason: "Video prompt tool is not eligible." } }];
     }
@@ -119,7 +119,7 @@ export default {
       programs: [
         {
           name: "realtime-video-prompt-control",
-          model: new RealtimeVideoPromptModel(),
+          llmProvider: new RealtimeVideoPromptProvider(),
           allowedTools: [TOOL_NAME],
           triggers: [Triggers.onHeartbeat("punctuation", "word_count", "time", "silence")]
         }

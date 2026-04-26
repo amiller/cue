@@ -20,7 +20,7 @@ import { HookPolicy } from "./hooks.js";
 import { Tool, ToolContext, ToolRegistry, defaultTools } from "./tools.js";
 import { Trigger, triggersMatch } from "./triggers.js";
 
-export interface SemanticModel {
+export interface LLMProvider {
   infer(args: {
     programName: string;
     state: ConversationState;
@@ -30,9 +30,12 @@ export interface SemanticModel {
   }): ModelOutput[] | Promise<ModelOutput[]>;
 }
 
+export type SemanticModel = LLMProvider;
+
 export interface SemanticProgram {
   name: string;
-  model: SemanticModel;
+  llmProvider?: LLMProvider;
+  model?: LLMProvider;
   triggers?: Trigger[];
   triggerMode?: "any" | "all";
   description?: string;
@@ -48,6 +51,7 @@ export interface EventHandler {
 export interface CueHarnessOptions {
   sessionId?: string;
   state?: ConversationState;
+  llmProvider?: LLMProvider;
   heartbeats?: HeartbeatPolicy[];
   hooks?: HookPolicy[];
   programs?: SemanticProgram[];
@@ -67,6 +71,7 @@ interface ProgramRunResult {
 export class CueHarness {
   readonly sessionId: string;
   readonly state: ConversationState;
+  readonly llmProvider?: LLMProvider;
   readonly heartbeats: HeartbeatPolicy[];
   readonly hooks: HookPolicy[];
   readonly programs: SemanticProgram[];
@@ -78,6 +83,7 @@ export class CueHarness {
   constructor(options: CueHarnessOptions = {}) {
     this.sessionId = options.sessionId ?? newId();
     this.state = options.state ?? new ConversationState();
+    this.llmProvider = options.llmProvider;
     this.heartbeats = options.heartbeats ?? [];
     this.hooks = options.hooks ?? [];
     this.programs = options.programs ?? [];
@@ -168,7 +174,12 @@ export class CueHarness {
         allowedTools: program.allowedTools
       });
       const exposedToolNames = new Set(toolSpecs.map((tool) => tool.name));
-      const outputs = await program.model.infer({
+      const llmProvider = program.llmProvider ?? program.model ?? this.llmProvider;
+      if (!llmProvider) {
+        throw new Error(`Program '${program.name}' does not have an llmProvider.`);
+      }
+
+      const outputs = await llmProvider.infer({
         programName: program.name,
         state: this.state,
         heartbeat,

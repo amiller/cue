@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import {
-  CerebrasToolModel,
+  CerebrasLLMProvider,
   MappedActionTool,
   CueHarness,
   ToolSpec,
@@ -46,7 +46,7 @@ function butFeedbackTool(): MappedActionTool {
 export default {
   port: 8791,
   staticDir: resolve("examples/but-coach/public"),
-  transcription: {
+  transcriptionProvider: {
     provider: "deepgram",
     deepgram: {
       model: "nova-3",
@@ -66,7 +66,7 @@ export default {
       programs: [
         {
           name: "but-coach",
-          model: new CerebrasToolModel({
+          llmProvider: new CerebrasLLMProvider({
             system:
               "You are a silent realtime speech coach. Select exactly one tool. Use the coaching tool only for the latest transcript segment when it contains 'but' as a standalone word. Use observe.pass if the coaching tool is unavailable, cooling down, or the word is not actually standalone.",
             buildUserPrompt({ heartbeat, observation, state, tools }) {

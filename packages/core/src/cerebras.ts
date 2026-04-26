@@ -4,11 +4,11 @@ import {
   ModelOutput,
   ToolSpec
 } from "./protocol.js";
-import type { SemanticModel } from "./harness.js";
+import type { LLMProvider } from "./harness.js";
 
-type CerebrasInferArgs = Parameters<SemanticModel["infer"]>[0];
+type CerebrasInferArgs = Parameters<LLMProvider["infer"]>[0];
 
-export interface CerebrasToolModelOptions {
+export interface CerebrasLLMProviderOptions {
   apiKey?: string;
   model?: string;
   endpoint?: string;
@@ -18,6 +18,8 @@ export interface CerebrasToolModelOptions {
   maxCompletionTokens?: number;
   fetchImplementation?: typeof fetch;
 }
+
+export type CerebrasToolModelOptions = CerebrasLLMProviderOptions;
 
 interface CerebrasFunctionTool {
   type: "function";
@@ -47,17 +49,17 @@ interface CerebrasChatResponse {
   }>;
 }
 
-export class CerebrasToolModel implements SemanticModel {
+export class CerebrasLLMProvider implements LLMProvider {
   private readonly apiKey?: string;
   private readonly model: string;
   private readonly endpoint: string;
   private readonly system: string;
-  private readonly buildUserPrompt: CerebrasToolModelOptions["buildUserPrompt"];
+  private readonly buildUserPrompt: CerebrasLLMProviderOptions["buildUserPrompt"];
   private readonly temperature: number;
   private readonly maxCompletionTokens: number;
   private readonly fetchImplementation: typeof fetch;
 
-  constructor(options: CerebrasToolModelOptions) {
+  constructor(options: CerebrasLLMProviderOptions) {
     this.apiKey = options.apiKey ?? process.env.CEREBRAS_API_KEY;
     this.model =
       options.model ?? process.env.CEREBRAS_MODEL ?? "qwen-3-235b-a22b-instruct-2507";
@@ -69,9 +71,9 @@ export class CerebrasToolModel implements SemanticModel {
     this.fetchImplementation = options.fetchImplementation ?? fetch;
   }
 
-  async infer(args: Parameters<SemanticModel["infer"]>[0]): Promise<ModelOutput[]> {
+  async infer(args: Parameters<LLMProvider["infer"]>[0]): Promise<ModelOutput[]> {
     if (!this.apiKey) {
-      throw new Error("CEREBRAS_API_KEY is required to use CerebrasToolModel.");
+      throw new Error("CEREBRAS_API_KEY is required to use CerebrasLLMProvider.");
     }
 
     const { tools, nameMap } = toCerebrasTools(args.tools);
@@ -126,6 +128,12 @@ export class CerebrasToolModel implements SemanticModel {
       };
     });
   }
+}
+
+export class CerebrasToolModel extends CerebrasLLMProvider {}
+
+export function cerebrasLLMProvider(options: CerebrasLLMProviderOptions): CerebrasLLMProvider {
+  return new CerebrasLLMProvider(options);
 }
 
 export function toCerebrasTools(toolSpecs: ToolSpec[]): {

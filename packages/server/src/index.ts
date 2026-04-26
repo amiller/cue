@@ -9,10 +9,12 @@ import {
   CueHarness,
   HarnessResult,
   JsonObject,
+  LLMProvider,
   Observation,
   TranscriptWord,
   now,
-  transcriptObservation
+  transcriptObservation,
+  visionDescriptionObservation
 } from "../../core/src/index.js";
 
 export interface ActionContext {
@@ -24,17 +26,49 @@ export interface ActionContext {
 export interface CueServerConfig {
   port?: number;
   staticDir?: string;
-  transcription?: RealtimeTranscriptionConfig;
-  createHarness(args: { sessionId: string }): CueHarness | Promise<CueHarness>;
+  transcriptionProvider?: TranscriptionProvider;
+  vlmProvider?: VLMProvider;
+  vLLMProvider?: VLMProvider;
+  llmProvider?: LLMProvider;
+  createHarness(args: { sessionId: string; llmProvider?: LLMProvider }): CueHarness | Promise<CueHarness>;
   onAction?(action: Action, context: ActionContext): void | Promise<void>;
 }
 
 export type OrchestraServerConfig = CueServerConfig;
 
-export interface RealtimeTranscriptionConfig {
+export type TranscriptionProvider =
+  | DeepgramTranscriptionProvider
+  | CustomTranscriptionProvider;
+
+export type RealtimeTranscriptionConfig = TranscriptionProvider;
+
+export interface DeepgramTranscriptionProvider {
   provider: "deepgram";
   deepgram?: DeepgramTranscriptionConfig;
 }
+
+export type DeepgramRealtimeTranscriptionConfig = DeepgramTranscriptionProvider;
+
+export interface CustomTranscriptionProvider {
+  provider: "custom";
+  name?: string;
+  connect(connection: TranscriptionConnection): void | Promise<void>;
+}
+
+export type CustomRealtimeTranscriptionConfig = CustomTranscriptionProvider;
+
+export interface TranscriptionConnection {
+  sessionId: string;
+  client: WebSocket;
+  ingestObservation(observation: Observation): Promise<HarnessResult[]>;
+  ingestTranscript(
+    text: string,
+    options?: Parameters<typeof transcriptObservation>[1]
+  ): Promise<HarnessResult[]>;
+  send(message: JsonObject): void;
+}
+
+export type RealtimeTranscriptionConnection = TranscriptionConnection;
 
 export interface DeepgramTranscriptionConfig {
   apiKey?: string;
@@ -50,6 +84,31 @@ export interface DeepgramTranscriptionConfig {
   ingestInterim?: boolean;
 }
 
+export type VLMProvider = CustomVLMProvider;
+
+export type RealtimeVisionConfig = VLMProvider;
+
+export interface CustomVLMProvider {
+  provider: "custom";
+  name?: string;
+  connect(connection: VLMConnection): void | Promise<void>;
+}
+
+export type CustomRealtimeVisionConfig = CustomVLMProvider;
+
+export interface VLMConnection {
+  sessionId: string;
+  client: WebSocket;
+  ingestObservation(observation: Observation): Promise<HarnessResult[]>;
+  ingestDescription(
+    text: string,
+    options?: Parameters<typeof visionDescriptionObservation>[1]
+  ): Promise<HarnessResult[]>;
+  send(message: JsonObject): void;
+}
+
+export type RealtimeVisionConnection = VLMConnection;
+
 export interface CueServerOptions {
   port: number;
   config: CueServerConfig;
@@ -59,7 +118,7 @@ export type OrchestraServerOptions = CueServerOptions;
 
 interface RouteMatch {
   sessionId: string;
-  route: "observations" | "state" | "ws" | "transcription";
+  route: "observations" | "state" | "ws" | "transcription" | "vlm" | "vision";
 }
 
 export class CueServer {
@@ -76,13 +135,23 @@ export class CueServer {
 
     this.server.on("upgrade", (request, socket, head) => {
       const match = this.matchRoute(request.url ?? "");
-      if (!match || (match.route !== "ws" && match.route !== "transcription")) {
+      if (
+        !match ||
+        (match.route !== "ws" &&
+          match.route !== "transcription" &&
+          match.route !== "vlm" &&
+          match.route !== "vision")
+      ) {
         socket.destroy();
         return;
       }
       this.wss.handleUpgrade(request, socket, head, (ws) => {
         if (match.route === "transcription") {
           this.handleTranscriptionWebSocket(match.sessionId, ws);
+          return;
+        }
+        if (match.route === "vlm" || match.route === "vision") {
+          this.handleVLMWebSocket(match.sessionId, ws);
           return;
         }
         this.handleWebSocket(match.sessionId, ws);
@@ -165,7 +234,12 @@ export class CueServer {
   }
 
   private handleTranscriptionWebSocket(sessionId: string, ws: WebSocket): void {
-    const config = this.options.config.transcription;
+    const config = this.options.config.transcriptionProvider;
+    if (config?.provider === "custom") {
+      this.handleCustomTranscriptionWebSocket(sessionId, ws, config);
+      return;
+    }
+
     if (config?.provider !== "deepgram") {
       ws.send(JSON.stringify({ type: "error", error: "Realtime transcription is not configured." }));
       ws.close();
@@ -220,6 +294,71 @@ export class CueServer {
       if (deepgram.readyState === WebSocket.OPEN || deepgram.readyState === WebSocket.CONNECTING) {
         deepgram.close();
       }
+    });
+  }
+
+  private handleCustomTranscriptionWebSocket(
+    sessionId: string,
+    ws: WebSocket,
+    config: CustomTranscriptionProvider
+  ): void {
+    const provider = config.name ?? "custom";
+    ws.send(JSON.stringify({ type: "transcriber.ready", provider, sessionId }));
+    Promise.resolve(
+      config.connect({
+        sessionId,
+        client: ws,
+        ingestObservation: (observation) => this.ingestMany(sessionId, [observation], "websocket"),
+        ingestTranscript: (text, options) =>
+          this.ingestMany(
+            sessionId,
+            [
+              transcriptObservation(text, {
+                ...options,
+                source: options?.source ?? provider
+              })
+            ],
+            "websocket"
+          ),
+        send: (message) => this.sendWebSocketJson(ws, message)
+      })
+    ).catch((error) => {
+      this.sendWebSocketJson(ws, { type: "error", error: String(error?.message ?? error) });
+      ws.close();
+    });
+  }
+
+  private handleVLMWebSocket(sessionId: string, ws: WebSocket): void {
+    const config = this.options.config.vlmProvider ?? this.options.config.vLLMProvider;
+    if (config?.provider !== "custom") {
+      ws.send(JSON.stringify({ type: "error", error: "Realtime VLM is not configured." }));
+      ws.close();
+      return;
+    }
+
+    const provider = config.name ?? "custom-vlm";
+    ws.send(JSON.stringify({ type: "vlm.ready", provider, sessionId }));
+    Promise.resolve(
+      config.connect({
+        sessionId,
+        client: ws,
+        ingestObservation: (observation) => this.ingestMany(sessionId, [observation], "websocket"),
+        ingestDescription: (text, options) =>
+          this.ingestMany(
+            sessionId,
+            [
+              visionDescriptionObservation(text, {
+                ...options,
+                source: options?.source ?? provider
+              })
+            ],
+            "websocket"
+          ),
+        send: (message) => this.sendWebSocketJson(ws, message)
+      })
+    ).catch((error) => {
+      this.sendWebSocketJson(ws, { type: "error", error: String(error?.message ?? error) });
+      ws.close();
     });
   }
 
@@ -359,14 +498,17 @@ export class CueServer {
     const existing = this.sessions.get(sessionId);
     if (existing) return existing;
 
-    const harness = await this.options.config.createHarness({ sessionId });
+    const harness = await this.options.config.createHarness({
+      sessionId,
+      llmProvider: this.options.config.llmProvider
+    });
     this.sessions.set(sessionId, harness);
     return harness;
   }
 
   private matchRoute(rawUrl: string): RouteMatch | undefined {
     const url = new URL(rawUrl, "http://localhost");
-    const match = url.pathname.match(/^\/sessions\/([^/]+)\/(observations|state|ws|transcription)$/);
+    const match = url.pathname.match(/^\/sessions\/([^/]+)\/(observations|state|ws|transcription|vlm|vision)$/);
     if (!match) return undefined;
     return {
       sessionId: decodeURIComponent(match[1] ?? ""),
@@ -377,6 +519,12 @@ export class CueServer {
   private writeJson(response: ServerResponse, status: number, body: unknown): void {
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
+  }
+
+  private sendWebSocketJson(ws: WebSocket, message: JsonObject): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(message));
+    }
   }
 
   private async tryServeStatic(
@@ -441,6 +589,28 @@ export async function startServer(config: CueServerConfig): Promise<CueServer> {
   await server.listen();
   return server;
 }
+
+export function deepgramTranscription(
+  deepgram: DeepgramTranscriptionConfig = {}
+): DeepgramTranscriptionProvider {
+  return { provider: "deepgram", deepgram };
+}
+
+export const deepgramTranscriptionProvider = deepgramTranscription;
+
+export function customTranscriptionProvider(
+  config: Omit<CustomTranscriptionProvider, "provider">
+): CustomTranscriptionProvider {
+  return { provider: "custom", ...config };
+}
+
+export function customVLMProvider(
+  config: Omit<CustomVLMProvider, "provider">
+): CustomVLMProvider {
+  return { provider: "custom", ...config };
+}
+
+export const customVisionProvider = customVLMProvider;
 
 function normalizeObservationRequest(body: unknown): Observation[] {
   if (Array.isArray(body)) return body as Observation[];

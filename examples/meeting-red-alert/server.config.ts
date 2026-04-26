@@ -2,7 +2,7 @@ import {
   MappedActionTool,
   PunctuationHeartbeat,
   CueHarness,
-  SemanticModel,
+  LLMProvider,
   ToolCall,
   Triggers
 } from "../../packages/core/src/index.js";
@@ -10,7 +10,7 @@ import type { CueServerConfig } from "../../packages/server/src/index.js";
 
 const TOOL_NAME = "meeting.flag_unverified_claim";
 
-class MeetingRedAlertModel implements SemanticModel {
+class MeetingRedAlertProvider implements LLMProvider {
   private readonly suspectPatterns = new Map([
     [
       "basically zero",
@@ -21,7 +21,7 @@ class MeetingRedAlertModel implements SemanticModel {
     ["no risk", "Risk-free claims are rarely true and should be examined."]
   ]);
 
-  infer({ state, observation, tools }: Parameters<SemanticModel["infer"]>[0]) {
+  infer({ state, observation, tools }: Parameters<LLMProvider["infer"]>[0]) {
     if (!tools.some((tool) => tool.name === TOOL_NAME)) {
       return [{ tool: "observe.pass", arguments: { reason: "Alert tool is not eligible." } }];
     }
@@ -88,7 +88,7 @@ export default {
       programs: [
         {
           name: "meeting-red-alert",
-          model: new MeetingRedAlertModel(),
+          llmProvider: new MeetingRedAlertProvider(),
           allowedTools: [TOOL_NAME],
           triggers: [Triggers.onHeartbeat("punctuation")]
         }

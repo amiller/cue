@@ -1,7 +1,7 @@
 import {
   MappedActionTool,
   CueHarness,
-  SemanticModel,
+  LLMProvider,
   SignalThresholdHeartbeat,
   Triggers
 } from "../../packages/core/src/index.js";
@@ -9,11 +9,11 @@ import type { CueServerConfig } from "../../packages/server/src/index.js";
 
 const TOOL_NAME = "shader.tint_by_conversation_affect";
 
-class ConversationShaderModel implements SemanticModel {
+class ConversationShaderProvider implements LLMProvider {
   private readonly tenseWords = ["risk", "blocked", "urgent", "wrong", "concern"];
   private readonly brightWords = ["great", "beautiful", "excited", "clear", "yes"];
 
-  infer({ state, tools }: Parameters<SemanticModel["infer"]>[0]) {
+  infer({ state, tools }: Parameters<LLMProvider["infer"]>[0]) {
     if (!tools.some((tool) => tool.name === TOOL_NAME)) {
       return [{ tool: "observe.pass", arguments: { reason: "Shader tool is not eligible." } }];
     }
@@ -74,7 +74,7 @@ export default {
       programs: [
         {
           name: "conversation-shader",
-          model: new ConversationShaderModel(),
+          llmProvider: new ConversationShaderProvider(),
           allowedTools: [TOOL_NAME],
           triggers: [Triggers.onHeartbeat("signal_threshold")]
         }

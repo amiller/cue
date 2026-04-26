@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AssemblyBlocks,
-  CerebrasToolModel,
+  CerebrasLLMProvider,
   ConversationState,
+  LLMProvider,
   ManualHeartbeat,
   MappedActionTool,
   PromptAssembler,
   CueHarness,
-  SemanticModel,
   SpeakerChangedHook,
   SpeakerWordHook,
   ToolCall,
@@ -23,7 +23,7 @@ import {
 } from "../packages/core/src/index.js";
 
 test("CueHarness exposes observe.pass by default", async () => {
-  const model: SemanticModel = {
+  const model: LLMProvider = {
     infer({ tools }) {
       assert.deepEqual(
         tools.map((tool) => tool.name),
@@ -55,7 +55,7 @@ test("CueHarness exposes observe.pass by default", async () => {
 });
 
 test("CueHarness records pass decisions as compact spans", async () => {
-  const model: SemanticModel = {
+  const model: LLMProvider = {
     infer() {
       return [
         {
@@ -84,7 +84,7 @@ test("CueHarness records pass decisions as compact spans", async () => {
 });
 
 test("CueHarness runs hooks separately from heartbeats", async () => {
-  const model: SemanticModel = {
+  const model: LLMProvider = {
     infer({ heartbeat, observation }) {
       assert.equal(heartbeat.kind, "hook");
       assert.equal(heartbeat.name, "word");
@@ -160,7 +160,7 @@ test("ConversationState preserves diarized words and derives speaker turns", () 
 });
 
 test("speaker-aware hooks trigger from diarized transcript state", async () => {
-  const model: SemanticModel = {
+  const model: LLMProvider = {
     infer({ heartbeat }) {
       return [
         {
@@ -217,12 +217,12 @@ test("speaker-aware hooks trigger from diarized transcript state", async () => {
   assert.equal(actions.length, 2);
 });
 
-test("CerebrasToolModel maps function tool names back to Cue tool names", async () => {
+test("CerebrasLLMProvider maps function tool names back to Cue tool names", async () => {
   let requestBody: {
     tools: Array<{ function: { name: string } }>;
   } | undefined;
 
-  const model = new CerebrasToolModel({
+  const model = new CerebrasLLMProvider({
     apiKey: "test-key",
     system: "Select one tool.",
     buildUserPrompt: () => "Latest transcript: this works but needs polish.",
@@ -287,7 +287,7 @@ test("CueHarness exposes specific tools and rejects non-exposed calls", async ()
     },
     mapper: (call) => [{ type: "dashboard.update", payload: call.arguments }]
   });
-  const model: SemanticModel = {
+  const model: LLMProvider = {
     infer({ tools, state }) {
       assert.deepEqual(
         tools.map((candidate) => candidate.name),
