@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cue-harness"
+version = "0.1.0"
+description = "A tiny realtime cue harness for ambient agents and control loops."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Etherea" }]
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]

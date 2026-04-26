@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>But Coach</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="control-panel">
+        <div>
+          <p class="eyebrow">Cue demo</p>
+          <h1>But Coach</h1>
+        </div>
+
+        <div class="status-row">
+          <span id="statusDot" class="status-dot"></span>
+          <span id="statusText">Idle</span>
+        </div>
+
+        <div class="button-row">
+          <button id="startButton" type="button">Start listening</button>
+          <button id="stopButton" type="button" disabled>Stop</button>
+          <button id="newSessionButton" type="button" class="secondary">New session</button>
+        </div>
+
+        <label class="toggle-row">
+          <input id="voiceFeedbackToggle" type="checkbox" />
+          <span>Voice feedback</span>
+        </label>
+
+        <form id="manualForm" class="manual-form">
+          <label for="manualInput">Test without a microphone</label>
+          <div class="input-row">
+            <input
+              id="manualInput"
+              type="text"
+              value="I like the direction but it needs a clearer ending."
+              autocomplete="off"
+            />
+            <button type="submit">Send</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="feedbackPanel" class="feedback-panel quiet" aria-live="assertive">
+        <p class="panel-label">Latest feedback</p>
+        <h2 id="feedbackHeadline">Waiting for speech</h2>
+        <p id="feedbackText">Say a sentence with the target word to see the harness call a tool.</p>
+        <p id="feedbackAlternative" class="alternative"></p>
+      </section>
+
+      <section class="grid">
+        <div class="panel">
+          <div class="panel-heading">
+            <h2>Transcript</h2>
+            <span id="sessionIdLabel"></span>
+          </div>
+          <p id="interimText" class="interim"></p>
+          <ol id="transcriptList" class="feed"></ol>
+        </div>
+
+        <div class="panel">
+          <div class="panel-heading">
+            <h2>Decisions</h2>
+            <button id="refreshButton" type="button" class="secondary small">Refresh</button>
+          </div>
+          <ol id="decisionList" class="feed compact"></ol>
+        </div>
+      </section>
+    </main>
+
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>
