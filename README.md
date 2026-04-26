@@ -47,8 +47,9 @@ and only the tools that are currently eligible.
 
 You can use the built-in providers, wrap another API, or skip a provider slot
 and send observations to Cue yourself over HTTP or WebSocket. Today Cue includes
-`deepgramTranscriptionProvider` and `CerebrasLLMProvider`; VLMs are wired through
-the custom provider slot until a specific VLM adapter is added.
+`deepgramTranscriptionProvider`, `voxtermTranscriptionProvider`, and
+`CerebrasLLMProvider`; VLMs are wired through the custom provider slot until a
+specific VLM adapter is added.
 
 ```ts
 import {
@@ -123,10 +124,31 @@ export default {
 } satisfies CueServerConfig;
 ```
 
+Swap Deepgram for local VoxTerm transcription:
+
+```ts
+import {
+  voxtermTranscriptionProvider
+} from "./packages/server/src/index.js";
+
+export default {
+  transcriptionProvider: voxtermTranscriptionProvider()
+} satisfies CueServerConfig;
+```
+
+VoxTerm is local-first software; it does not currently expose a public streaming
+HTTP/WebSocket API. Cue's VoxTerm provider watches VoxTerm's live markdown
+transcript file and turns newly appended lines into `transcript.segment`
+observations. On macOS the default watched folder is:
+
+```text
+~/Documents/voxterm-transcripts/.live
+```
+
 The built-in server routes are:
 
 ```text
-/sessions/:id/transcription  audio websocket handled by transcriptionProvider
+/sessions/:id/transcription  provider-specific transcription websocket
 /sessions/:id/vlm            frame/world-state websocket handled by vlmProvider
 /sessions/:id/observations   direct observation ingest, no provider required
 /sessions/:id/ws             generic realtime observation websocket
@@ -411,6 +433,10 @@ new SpeakerWordHook(["wait", "actually"], { speaker: "speaker_1" })
 ```text
 examples/but-coach
   E2E test fixture for mic -> Deepgram -> Cerebras -> tool action.
+
+examples/voxterm-live
+  Local VoxTerm transcript watcher. Run VoxTerm separately, then connect a Cue
+  client to /sessions/:id/transcription to ingest new live transcript lines.
 
 examples/meeting-red-alert
   Live meeting interruption pattern. Useful when a meeting is treated as a live

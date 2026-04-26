@@ -5,6 +5,11 @@ import { extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  connectVoxTermTranscription,
+  type VoxTermTranscriptionProvider,
+  voxtermTranscriptionProvider
+} from "./providers/voxterm.js";
+import {
   Action,
   CueHarness,
   HarnessResult,
@@ -38,6 +43,7 @@ export type OrchestraServerConfig = CueServerConfig;
 
 export type TranscriptionProvider =
   | DeepgramTranscriptionProvider
+  | VoxTermTranscriptionProvider
   | CustomTranscriptionProvider;
 
 export type RealtimeTranscriptionConfig = TranscriptionProvider;
@@ -239,6 +245,10 @@ export class CueServer {
       this.handleCustomTranscriptionWebSocket(sessionId, ws, config);
       return;
     }
+    if (config?.provider === "voxterm") {
+      this.handleVoxTermTranscriptionWebSocket(sessionId, ws, config);
+      return;
+    }
 
     if (config?.provider !== "deepgram") {
       ws.send(JSON.stringify({ type: "error", error: "Realtime transcription is not configured." }));
@@ -326,6 +336,35 @@ export class CueServer {
       this.sendWebSocketJson(ws, { type: "error", error: String(error?.message ?? error) });
       ws.close();
     });
+  }
+
+  private handleVoxTermTranscriptionWebSocket(
+    sessionId: string,
+    ws: WebSocket,
+    config: VoxTermTranscriptionProvider
+  ): void {
+    const provider = config.name ?? "voxterm";
+    ws.send(JSON.stringify({ type: "transcriber.ready", provider, sessionId }));
+    connectVoxTermTranscription(
+      {
+        sessionId,
+        client: ws,
+        ingestObservation: (observation) => this.ingestMany(sessionId, [observation], "websocket"),
+        ingestTranscript: (text, options) =>
+          this.ingestMany(
+            sessionId,
+            [
+              transcriptObservation(text, {
+                ...options,
+                source: options?.source ?? provider
+              })
+            ],
+            "websocket"
+          ),
+        send: (message) => this.sendWebSocketJson(ws, message)
+      },
+      config.voxterm
+    );
   }
 
   private handleVLMWebSocket(sessionId: string, ws: WebSocket): void {
@@ -597,6 +636,8 @@ export function deepgramTranscription(
 }
 
 export const deepgramTranscriptionProvider = deepgramTranscription;
+export { voxtermTranscriptionProvider };
+export type { VoxTermTranscriptionConfig, VoxTermTranscriptionProvider } from "./providers/voxterm.js";
 
 export function customTranscriptionProvider(
   config: Omit<CustomTranscriptionProvider, "provider">
