@@ -14,7 +14,9 @@ import { ConversationState } from "./state.js";
 export interface ToolContext {
   sessionId: string;
   state: ConversationState;
-  heartbeat: Heartbeat;
+  cue?: Heartbeat;
+  /** @deprecated Use cue. */
+  heartbeat?: Heartbeat;
   observation: Observation;
   programName: string;
   lastCalledAt: ReadonlyMap<string, number>;
@@ -75,7 +77,7 @@ export class BaseTool implements Tool {
     if (lastCalled === undefined) return { eligible: true };
 
     const nextEligibleAt = lastCalled + this.cooldownSeconds;
-    if (context.heartbeat.timestamp >= nextEligibleAt) {
+    if (contextCue(context).timestamp >= nextEligibleAt) {
       return { eligible: true };
     }
 
@@ -104,7 +106,7 @@ export class PassTool extends BaseTool {
   constructor() {
     super({
       name: "observe.pass",
-      description: "Choose this when no external action should be taken for this heartbeat.",
+      description: "Choose this when no external action should be taken for this cue.",
       inputSchema: {
         type: "object",
         properties: {
@@ -251,4 +253,12 @@ export class ToolRegistry {
 
 export function defaultTools(): Tool[] {
   return [new PassTool()];
+}
+
+function contextCue(context: ToolContext): Heartbeat {
+  const cue = context.cue ?? context.heartbeat;
+  if (!cue) {
+    throw new Error("ToolContext requires a cue.");
+  }
+  return cue;
 }

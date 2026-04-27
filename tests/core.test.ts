@@ -4,21 +4,27 @@ import {
   AssemblyBlocks,
   CerebrasLLMProvider,
   ConversationState,
+  IdleCue,
+  IntervalCue,
   LLMProvider,
   ManualHeartbeat,
   MappedActionTool,
+  PunctuationCue,
   PromptAssembler,
   CueHarness,
+  renderActionBoundary,
   SpeakerChangedHook,
   SpeakerWordHook,
+  TextCue,
   ToolCall,
   ToolRegistry,
   Triggers,
   WeightedMemory,
-  WordHook,
+  WordCountCue,
   buildTranscriptAttentionWindow,
   isToolCall,
   renderTranscriptAttention,
+  transcriptionStreamObservation,
   transcriptObservation
 } from "../packages/core/src/index.js";
 
@@ -38,12 +44,12 @@ test("CueHarness exposes observe.pass by default", async () => {
     }
   };
   const harness = new CueHarness({
-    heartbeats: [new ManualHeartbeat()],
+    cues: [new ManualHeartbeat()],
     programs: [
       {
         name: "quiet",
         model,
-        triggers: [Triggers.onHeartbeat("manual")]
+        triggers: [Triggers.onCue("manual")]
       }
     ]
   });
@@ -66,8 +72,8 @@ test("CueHarness records pass decisions as compact spans", async () => {
     }
   };
   const harness = new CueHarness({
-    heartbeats: [new ManualHeartbeat()],
-    programs: [{ name: "quiet", model, triggers: [Triggers.onHeartbeat("manual")] }]
+    cues: [new ManualHeartbeat()],
+    programs: [{ name: "quiet", model, triggers: [Triggers.onCue("manual")] }]
   });
 
   await harness.ingest(transcriptObservation("hello", { timestamp: 1 }));
@@ -83,12 +89,12 @@ test("CueHarness records pass decisions as compact spans", async () => {
   }
 });
 
-test("CueHarness runs hooks separately from heartbeats", async () => {
+test("CueHarness runs configured cues", async () => {
   const model: LLMProvider = {
-    infer({ heartbeat, observation }) {
-      assert.equal(heartbeat.kind, "hook");
-      assert.equal(heartbeat.name, "word");
-      assert.equal(heartbeat.metadata?.word, "but");
+    infer({ cue, observation }) {
+      assert.equal(cue.kind, "cue");
+      assert.equal(cue.name, "text");
+      assert.equal(cue.metadata?.pattern, "but");
       return [
         {
           tool: "coach.interrupt_for_but",
@@ -98,13 +104,13 @@ test("CueHarness runs hooks separately from heartbeats", async () => {
     }
   };
   const harness = new CueHarness({
-    hooks: [new WordHook(["but"])],
+    cues: [new TextCue(["but"])],
     programs: [
       {
         name: "but-coach",
         model,
         allowedTools: ["coach.interrupt_for_but"],
-        triggers: [Triggers.onHook("word")]
+        triggers: [Triggers.onCue("text")]
       }
     ],
     tools: [
@@ -124,13 +130,135 @@ test("CueHarness runs hooks separately from heartbeats", async () => {
   });
 
   const miss = await harness.ingest(transcriptObservation("This is butter.", { timestamp: 1 }));
-  assert.equal(miss.hooks.length, 0);
+  assert.equal(miss.cues.length, 0);
   assert.equal(miss.toolResults.length, 0);
 
   const hit = await harness.ingest(transcriptObservation("This works but it is sharp.", { timestamp: 2 }));
-  assert.equal(hit.heartbeats.length, 0);
-  assert.equal(hit.hooks.length, 1);
+  assert.equal(hit.cues.length, 1);
   assert.equal(hit.toolResults[0]?.actions[0]?.type, "coach.feedback");
+});
+
+test("CueHarness can coalesce multiple cues from one observation into one program run", async () => {
+  const seen: Array<{ name: string; metadata: Record<string, unknown> | undefined }> = [];
+  const model: LLMProvider = {
+    infer({ cue }) {
+      seen.push({ name: cue.name, metadata: cue.metadata });
+      return [{ tool: "observe.pass", arguments: { reason: cue.name } }];
+    }
+  };
+  const harness = new CueHarness({
+    cues: [new PunctuationCue(), new WordCountCue(1)],
+    programs: [
+      {
+        name: "coalesced",
+        model,
+        triggers: [Triggers.onCue("punctuation", "word_count")],
+        activationPolicy: {
+          mode: "coalesce",
+          scope: "observation",
+          priority: ["punctuation", "word_count"]
+        }
+      }
+    ]
+  });
+
+  const result = await harness.ingest(transcriptObservation("one line.", { timestamp: 1 }));
+
+  assert.deepEqual(
+    result.cues.map((cue) => cue.name),
+    ["punctuation", "word_count"]
+  );
+  assert.equal(result.toolResults.length, 1);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.name, "punctuation");
+  assert.equal(seen[0]?.metadata?.coalesced, true);
+  assert.deepEqual(seen[0]?.metadata?.coalescedCueNames, ["punctuation", "word_count"]);
+  assert.deepEqual(harness.state.decisionHistory.trace[0]?.cue.metadata?.coalescedCueNames, [
+    "punctuation",
+    "word_count"
+  ]);
+});
+
+test("IntervalCue only advances on transcript movement while IdleCue handles stream idle", async () => {
+  const seen: string[] = [];
+  const model: LLMProvider = {
+    infer({ cue }) {
+      seen.push(cue.name);
+      return [{ tool: "observe.pass", arguments: { reason: cue.name } }];
+    }
+  };
+  const harness = new CueHarness({
+    cues: [new IntervalCue(10), new IdleCue()],
+    programs: [
+      {
+        name: "cadence",
+        model,
+        triggers: [Triggers.onCue("interval", "idle")]
+      }
+    ]
+  });
+
+  await harness.ingest(transcriptObservation("initial speech", { timestamp: 1 }));
+  const idle = await harness.ingest(
+    transcriptionStreamObservation("stream_idle", {
+      idleForSeconds: 19,
+      thresholdSeconds: 10,
+      timestamp: 20
+    })
+  );
+  const interval = await harness.ingest(
+    transcriptObservation("more active speech", { timestamp: 21 })
+  );
+
+  assert.deepEqual(idle.cues.map((cue) => cue.name), ["idle"]);
+  assert.deepEqual(interval.cues.map((cue) => cue.name), ["interval"]);
+  assert.deepEqual(seen, ["idle", "interval"]);
+});
+
+test("CueHarness runs programs from observation triggers without a heartbeat", async () => {
+  const model: LLMProvider = {
+    infer({ cue, observation }) {
+      assert.equal(cue.kind, "observation");
+      assert.equal(cue.name, "transcription.stream_idle");
+      return [
+        {
+          tool: "video.update_realtime_prompt",
+          arguments: {
+            prompt: `Idle for ${observation.payload.idleForSeconds}s`,
+            reset: false
+          }
+        }
+      ];
+    }
+  };
+  const harness = new CueHarness({
+    programs: [
+      {
+        name: "idle-video",
+        model,
+        allowedTools: ["video.update_realtime_prompt"],
+        triggers: [Triggers.onObservation("transcription.stream_idle")]
+      }
+    ],
+    tools: [
+      new MappedActionTool({
+        name: "video.update_realtime_prompt",
+        description: "Update the current realtime video prompt.",
+        mapper: (call) => [{ type: "video.update_prompt", payload: call.arguments }]
+      })
+    ]
+  });
+
+  const result = await harness.ingest(
+    transcriptionStreamObservation("stream_idle", {
+      idleForSeconds: 60,
+      thresholdSeconds: 60,
+      timestamp: 10
+    })
+  );
+
+  assert.equal(result.cues[0]?.kind, "observation");
+  assert.equal(result.toolResults[0]?.actions[0]?.type, "video.update_prompt");
 });
 
 test("ConversationState preserves diarized words and derives speaker turns", () => {
@@ -159,15 +287,15 @@ test("ConversationState preserves diarized words and derives speaker turns", () 
   assert.equal(state.sourceWindow().speakerTurns?.length, 3);
 });
 
-test("speaker-aware hooks trigger from diarized transcript state", async () => {
+test("speaker-aware cues trigger from diarized transcript state", async () => {
   const model: LLMProvider = {
-    infer({ heartbeat }) {
+    infer({ cue }) {
       return [
         {
           tool: "test.capture_hook",
           arguments: {
-            hook: heartbeat.name,
-            speaker: heartbeat.metadata?.speaker ?? ""
+            hook: cue.name,
+            speaker: cue.metadata?.speaker ?? ""
           }
         }
       ];
@@ -175,13 +303,13 @@ test("speaker-aware hooks trigger from diarized transcript state", async () => {
   };
   const actions: unknown[] = [];
   const harness = new CueHarness({
-    hooks: [new SpeakerChangedHook(), new SpeakerWordHook(["wait"], { speaker: "speaker_1" })],
+    cues: [new SpeakerChangedHook(), new SpeakerWordHook(["wait"], { speaker: "speaker_1" })],
     programs: [
       {
         name: "speaker-hooks",
         model,
         allowedTools: ["test.capture_hook"],
-        triggers: [Triggers.onHook("speaker_changed", "speaker_word")]
+        triggers: [Triggers.onCue("speaker_changed", "speaker_word")]
       }
     ],
     tools: [
@@ -211,7 +339,7 @@ test("speaker-aware hooks trigger from diarized transcript state", async () => {
   );
 
   assert.deepEqual(
-    result.hooks.map((heartbeat) => heartbeat.name),
+    result.cues.map((cue) => cue.name),
     ["speaker_changed", "speaker_word"]
   );
   assert.equal(actions.length, 2);
@@ -257,10 +385,12 @@ test("CerebrasLLMProvider maps function tool names back to Cue tool names", asyn
   state.appendObservation(observation);
 
   const outputs = await model.infer({
+    sessionId: "test-session",
     programName: "test",
     state,
     observation,
-    heartbeat: { name: "word", kind: "hook", reason: "word 'but'", timestamp: 1, observation },
+    cue: { name: "text", kind: "cue", reason: "text 'but'", timestamp: 1, observation },
+    heartbeat: { name: "text", kind: "cue", reason: "text 'but'", timestamp: 1, observation },
     tools: [
       {
         name: "coach.interrupt_for_but",
@@ -302,13 +432,13 @@ test("CueHarness exposes specific tools and rejects non-exposed calls", async ()
     }
   };
   const harness = new CueHarness({
-    heartbeats: [new ManualHeartbeat()],
+    cues: [new ManualHeartbeat()],
     programs: [
       {
         name: "demo",
         model,
         allowedTools: ["observe.pass"],
-        triggers: [Triggers.onHeartbeat("manual")]
+        triggers: [Triggers.onCue("manual")]
       }
     ],
     tools: [tool]
@@ -443,7 +573,7 @@ test("PromptAssembler composes attention, vision, decision history, and tool men
       actions: []
     },
     {
-      heartbeat: { name: "manual", reason: "previous", timestamp: 9, observation },
+      cue: { name: "manual", reason: "previous", timestamp: 9, observation },
       observation,
       sourceWindow: state.sourceWindow(),
       eligibleTools: []
@@ -452,7 +582,7 @@ test("PromptAssembler composes attention, vision, decision history, and tool men
 
   const assembler = new PromptAssembler({
     system: "You select tools from realtime context.",
-    userTemplate: "Heartbeat: {{heartbeatName}} because {{heartbeatReason}}\n\n{{blocks}}",
+    userTemplate: "Cue: {{cueName}} because {{cueReason}}\n\n{{blocks}}",
     blocks: [
       AssemblyBlocks.transcriptAttention({ attention: { recentSeconds: 3 } }),
       AssemblyBlocks.latestVisionDescription(),
@@ -464,7 +594,7 @@ test("PromptAssembler composes attention, vision, decision history, and tool men
   const assembly = assembler.assemble({
     programName: "test-program",
     state,
-    heartbeat: {
+    cue: {
       name: "manual",
       reason: "test",
       timestamp: 10,
@@ -476,7 +606,7 @@ test("PromptAssembler composes attention, vision, decision history, and tool men
         name: "video.update_realtime_prompt",
         description: "Update the current realtime video prompt."
       }
-    ],
+    ]
   });
 
   assert.match(assembly.system, /select tools/);
@@ -485,4 +615,19 @@ test("PromptAssembler composes attention, vision, decision history, and tool men
   assert.match(assembly.user, /A warm red bridge under sunset/);
   assert.match(assembly.user, /video.update_realtime_prompt/);
   assert.equal(assembly.blocks[0]?.name, "transcript_attention");
+});
+
+test("renderActionBoundary describes act, pass, and uncertainty policy", () => {
+  const rendered = renderActionBoundary({
+    actTool: "video.update_realtime_prompt",
+    passTool: "observe.pass",
+    actWhen: ["The speaker asks for a visual change."],
+    passWhen: ["The speech is logistics or repetition."],
+    whenUncertain: "Call observe.pass."
+  });
+
+  assert.match(rendered, /Call video\.update_realtime_prompt when:/);
+  assert.match(rendered, /Call observe\.pass when:/);
+  assert.match(rendered, /When uncertain:/);
+  assert.match(rendered, /The speech is logistics or repetition/);
 });

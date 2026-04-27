@@ -68,14 +68,16 @@ export interface SemanticEvent {
   metadata?: JsonObject;
 }
 
-export interface Heartbeat {
-  kind?: "heartbeat" | "hook";
+export interface Cue {
+  kind?: "cue" | "observation";
   name: string;
   reason: string;
   timestamp: number;
   observation?: Observation;
   metadata?: JsonObject;
 }
+
+export type Heartbeat = Cue;
 
 export interface ToolSpec {
   name: string;
@@ -119,7 +121,10 @@ export interface ToolResult {
 export interface HarnessResult {
   sessionId: string;
   observation: Observation;
+  cues: Cue[];
+  /** @deprecated Use cues. */
   heartbeats: Heartbeat[];
+  /** @deprecated Use cues. */
   hooks: Heartbeat[];
   events: SemanticEvent[];
   toolCalls: ToolCall[];

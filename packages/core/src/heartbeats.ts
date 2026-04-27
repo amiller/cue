@@ -1,8 +1,12 @@
 import { ConversationState } from "./state.js";
 import { Heartbeat, JsonObject, Observation } from "./protocol.js";
 
-export interface HeartbeatPolicy {
+export interface CuePolicy {
   name: string;
+  maybeCue(observation: Observation, state: ConversationState): Heartbeat | undefined;
+}
+
+export interface HeartbeatPolicy extends CuePolicy {
   maybeFire(observation: Observation, state: ConversationState): Heartbeat | undefined;
 }
 
@@ -13,12 +17,12 @@ function heartbeat(
   metadata: JsonObject = {}
 ): Heartbeat {
   return {
-    kind: "heartbeat",
+    kind: "cue",
     name,
     reason,
     timestamp: observation.timestamp,
     observation,
-    metadata
+    metadata: { ...metadata, cueKind: "cadence" }
   };
 }
 
@@ -36,6 +40,10 @@ export class PunctuationHeartbeat implements HeartbeatPolicy {
     const text = String(observation.payload.text ?? "");
     if (!this.pattern.test(text)) return undefined;
     return heartbeat(this.name, "sentence ending", observation);
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
   }
 }
 
@@ -59,6 +67,38 @@ export class WordCountHeartbeat implements HeartbeatPolicy {
       wordCount: count
     });
   }
+
+  maybeCue(observation: Observation, state: ConversationState): Heartbeat | undefined {
+    return this.maybeFire(observation, state);
+  }
+}
+
+export class IntervalCue implements HeartbeatPolicy {
+  readonly name: string = "interval";
+  private lastFire?: number;
+
+  constructor(private readonly intervalSeconds: number) {}
+
+  maybeFire(observation: Observation): Heartbeat | undefined {
+    if (observation.type !== "transcript.segment") return undefined;
+    const text = String(observation.payload.text ?? "").trim();
+    if (!text) return undefined;
+
+    if (this.lastFire === undefined) {
+      this.lastFire = observation.timestamp;
+      return undefined;
+    }
+    const elapsed = observation.timestamp - this.lastFire;
+    if (elapsed < this.intervalSeconds) return undefined;
+    this.lastFire = observation.timestamp;
+    return heartbeat(this.name, `${elapsed.toFixed(1)}s elapsed`, observation, {
+      elapsedSeconds: elapsed
+    });
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
+  }
 }
 
 export class TimeHeartbeat implements HeartbeatPolicy {
@@ -78,6 +118,37 @@ export class TimeHeartbeat implements HeartbeatPolicy {
     return heartbeat(this.name, `${elapsed.toFixed(1)}s elapsed`, observation, {
       elapsedSeconds: elapsed
     });
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
+  }
+}
+
+export class IdleCue implements HeartbeatPolicy {
+  readonly name = "idle";
+
+  constructor(private readonly observationType = "transcription.stream_idle") {}
+
+  maybeFire(observation: Observation): Heartbeat | undefined {
+    if (observation.type !== this.observationType) return undefined;
+    const idleForSeconds = numberPayload(observation, "idleForSeconds");
+    return heartbeat(
+      this.name,
+      idleForSeconds === undefined
+        ? `observation ${this.observationType}`
+        : `${idleForSeconds.toFixed(1)}s idle`,
+      observation,
+      {
+        observationType: this.observationType,
+        idleForSeconds: idleForSeconds ?? null,
+        thresholdSeconds: numberPayload(observation, "thresholdSeconds") ?? null
+      }
+    );
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
   }
 }
 
@@ -109,6 +180,10 @@ export class SilenceHeartbeat implements HeartbeatPolicy {
       quietForSeconds: quietFor
     });
   }
+
+  maybeCue(observation: Observation, state: ConversationState): Heartbeat | undefined {
+    return this.maybeFire(observation, state);
+  }
 }
 
 export class KeywordHeartbeat implements HeartbeatPolicy {
@@ -139,6 +214,15 @@ export class KeywordHeartbeat implements HeartbeatPolicy {
     }
     return undefined;
   }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
+  }
+}
+
+function numberPayload(observation: Observation, key: string): number | undefined {
+  const value = observation.payload[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 export class ObservationTypeHeartbeat implements HeartbeatPolicy {
@@ -151,6 +235,10 @@ export class ObservationTypeHeartbeat implements HeartbeatPolicy {
     return heartbeat(this.name, `observation type ${this.observationType}`, observation, {
       observationType: this.observationType
     });
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
   }
 }
 
@@ -174,6 +262,10 @@ export class ObservationCountHeartbeat implements HeartbeatPolicy {
       count: this.count,
       observationType: this.observationType ?? null
     });
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
   }
 }
 
@@ -211,6 +303,10 @@ export class SignalThresholdHeartbeat implements HeartbeatPolicy {
       threshold: this.threshold
     });
   }
+
+  maybeCue(observation: Observation, state: ConversationState): Heartbeat | undefined {
+    return this.maybeFire(observation, state);
+  }
 }
 
 export class ManualHeartbeat implements HeartbeatPolicy {
@@ -223,5 +319,9 @@ export class ManualHeartbeat implements HeartbeatPolicy {
       return undefined;
     }
     return heartbeat(this.name, "manual", observation);
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
   }
 }

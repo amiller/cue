@@ -1,6 +1,6 @@
 import {
   MappedActionTool,
-  PunctuationHeartbeat,
+  PunctuationCue,
   CueHarness,
   LLMProvider,
   ToolCall,
@@ -84,13 +84,13 @@ export default {
   createHarness({ sessionId }) {
     return new CueHarness({
       sessionId,
-      heartbeats: [new PunctuationHeartbeat()],
+      cues: [new PunctuationCue()],
       programs: [
         {
           name: "meeting-red-alert",
           llmProvider: new MeetingRedAlertProvider(),
           allowedTools: [TOOL_NAME],
-          triggers: [Triggers.onHeartbeat("punctuation")]
+          triggers: [Triggers.onCue("punctuation")]
         }
       ],
       tools: [claimAlertTool()]

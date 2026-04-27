@@ -1,7 +1,7 @@
 import {
   CueHarness,
   LLMProvider,
-  ManualHeartbeat,
+  ManualCue,
   MappedActionTool,
   Triggers
 } from "../../packages/core/src/index.js";
@@ -11,6 +11,7 @@ import {
 import type { CueServerConfig } from "../../packages/server/src/index.js";
 
 const TOOL_NAME = "voxterm.forward_latest_transcript";
+const idleTimeoutSeconds = Number(process.env.CUE_TRANSCRIPTION_IDLE_SECONDS ?? 60);
 
 const llmProvider: LLMProvider = {
   infer({ observation, tools }) {
@@ -35,17 +36,20 @@ const llmProvider: LLMProvider = {
 
 export default {
   port: 8792,
-  transcriptionProvider: voxtermTranscriptionProvider(),
+  transcriptionProvider: voxtermTranscriptionProvider({
+    idleTimeoutSeconds,
+    idleRepeatSeconds: idleTimeoutSeconds
+  }),
   createHarness({ sessionId }) {
     return new CueHarness({
       sessionId,
-      heartbeats: [new ManualHeartbeat()],
+      cues: [new ManualCue()],
       programs: [
         {
           name: "voxterm-live-transcript",
           llmProvider,
           allowedTools: [TOOL_NAME],
-          triggers: [Triggers.onHeartbeat("manual")]
+          triggers: [Triggers.onCue("manual")]
         }
       ],
       tools: [

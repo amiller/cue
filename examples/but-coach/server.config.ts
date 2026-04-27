@@ -3,9 +3,9 @@ import {
   CerebrasLLMProvider,
   MappedActionTool,
   CueHarness,
+  TextCue,
   ToolSpec,
-  Triggers,
-  WordHook
+  Triggers
 } from "../../packages/core/src/index.js";
 import type { CueServerConfig } from "../../packages/server/src/index.js";
 
@@ -62,18 +62,18 @@ export default {
   createHarness({ sessionId }) {
     return new CueHarness({
       sessionId,
-      hooks: [new WordHook(["but"])],
+      cues: [new TextCue(["but"])],
       programs: [
         {
           name: "but-coach",
           llmProvider: new CerebrasLLMProvider({
             system:
               "You are a silent realtime speech coach. Select exactly one tool. Use the coaching tool only for the latest transcript segment when it contains 'but' as a standalone word. Use observe.pass if the coaching tool is unavailable, cooling down, or the word is not actually standalone.",
-            buildUserPrompt({ heartbeat, observation, state, tools }) {
+            buildUserPrompt({ cue, observation, state, tools }) {
               const text = String(observation.payload.text ?? "").trim();
               return [
-                `Wake source: ${heartbeat.kind ?? "heartbeat"}:${heartbeat.name}`,
-                `Wake reason: ${heartbeat.reason}`,
+                `Cue: ${cue.kind ?? "cue"}:${cue.name}`,
+                `Cue reason: ${cue.reason}`,
                 `Latest transcript: ${text}`,
                 `Recent transcript: ${state.transcriptText({ maxChars: 800 })}`,
                 `Eligible tools: ${tools.map((tool: ToolSpec) => tool.name).join(", ")}`,
@@ -84,7 +84,7 @@ export default {
             maxCompletionTokens: 160
           }),
           allowedTools: [TOOL_NAME],
-          triggers: [Triggers.onHook("word")]
+          triggers: [Triggers.onCue("text")]
         }
       ],
       tools: [butFeedbackTool()]

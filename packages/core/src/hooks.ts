@@ -1,8 +1,8 @@
 import { ConversationState } from "./state.js";
 import { Heartbeat, JsonObject, JsonValue, Observation, SpeakerTurn } from "./protocol.js";
+import { CuePolicy } from "./heartbeats.js";
 
-export interface HookPolicy {
-  name: string;
+export interface HookPolicy extends CuePolicy {
   maybeTrigger(observation: Observation, state: ConversationState): Heartbeat | undefined;
 }
 
@@ -13,13 +13,57 @@ function hook(
   metadata: JsonObject = {}
 ): Heartbeat {
   return {
-    kind: "hook",
+    kind: "cue",
     name,
     reason,
     timestamp: observation.timestamp,
     observation,
-    metadata
+    metadata: { ...metadata, cueKind: "event" }
   };
+}
+
+export class TextCue implements HookPolicy {
+  readonly name = "text";
+  private lastFire?: number;
+
+  constructor(
+    private readonly patterns: string[],
+    private readonly options: {
+      caseSensitive?: boolean;
+      cooldownSeconds?: number;
+      observationType?: string;
+      speaker?: string;
+    } = {}
+  ) {}
+
+  maybeTrigger(observation: Observation): Heartbeat | undefined {
+    if (this.options.observationType && observation.type !== this.options.observationType) {
+      return undefined;
+    }
+    if (!this.options.observationType && observation.type !== "transcript.segment") {
+      return undefined;
+    }
+    if (
+      this.lastFire !== undefined &&
+      observation.timestamp - this.lastFire < (this.options.cooldownSeconds ?? 0)
+    ) {
+      return undefined;
+    }
+
+    for (const pattern of this.patterns) {
+      if (!observationContainsText(observation, pattern, this.options)) continue;
+      this.lastFire = observation.timestamp;
+      return hook(this.name, `text '${pattern}'`, observation, {
+        pattern,
+        ...(this.options.speaker ? { speaker: this.options.speaker } : {})
+      });
+    }
+    return undefined;
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeTrigger(observation);
+  }
 }
 
 export class WordHook implements HookPolicy {
@@ -60,6 +104,10 @@ export class WordHook implements HookPolicy {
     }
     return undefined;
   }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeTrigger(observation);
+  }
 }
 
 export class KeywordHook implements HookPolicy {
@@ -99,6 +147,10 @@ export class KeywordHook implements HookPolicy {
     }
     return undefined;
   }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeTrigger(observation);
+  }
 }
 
 export class SpeakerTurnHook implements HookPolicy {
@@ -127,6 +179,10 @@ export class SpeakerTurnHook implements HookPolicy {
       end: turn.end
     });
   }
+
+  maybeCue(observation: Observation, state: ConversationState): Heartbeat | undefined {
+    return this.maybeTrigger(observation, state);
+  }
 }
 
 export class SpeakerChangedHook implements HookPolicy {
@@ -149,6 +205,10 @@ export class SpeakerChangedHook implements HookPolicy {
       start: latest.start,
       end: latest.end
     });
+  }
+
+  maybeCue(observation: Observation, state: ConversationState): Heartbeat | undefined {
+    return this.maybeTrigger(observation, state);
   }
 }
 
@@ -196,6 +256,23 @@ function observationContainsWord(
 
   if (options.speaker && observation.payload.speaker !== options.speaker) return false;
   return matchesWholeWord(String(observation.payload.text ?? ""), word, options.caseSensitive ?? false);
+}
+
+function observationContainsText(
+  observation: Observation,
+  pattern: string,
+  options: {
+    caseSensitive?: boolean;
+    speaker?: string;
+  }
+): boolean {
+  if (!/\s/.test(pattern)) {
+    return observationContainsWord(observation, pattern, options);
+  }
+  if (options.speaker && observation.payload.speaker !== options.speaker) return false;
+  const rawText = String(observation.payload.text ?? "");
+  if (options.caseSensitive) return rawText.includes(pattern);
+  return rawText.toLowerCase().includes(pattern.toLowerCase());
 }
 
 function wordsEqual(text: string, word: string, caseSensitive: boolean): boolean {

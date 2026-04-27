@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cue Playground</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">C</span>
+        <div>
+          <h1>Cue Playground</h1>
+          <p>Realtime harness test bench</p>
+        </div>
+      </div>
+      <div class="status-card">
+        <span id="statusDot" class="status-dot"></span>
+        <span id="statusText">Idle</span>
+      </div>
+      <div class="session-card">
+        <span class="eyebrow">Session</span>
+        <span id="sessionIdLabel" class="session-id"></span>
+      </div>
+      <div class="top-actions">
+        <button id="refreshButton" type="button" class="button secondary">Refresh</button>
+        <button id="newSessionButton" type="button" class="button secondary">New Session</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="rail rail-left">
+        <section class="panel config-panel">
+          <div class="panel-header compact">
+            <div>
+              <span class="eyebrow">Runtime</span>
+              <h2>Configuration</h2>
+            </div>
+          </div>
+
+          <div class="config-block">
+            <h3>Providers</h3>
+            <ul id="providerList" class="config-list"></ul>
+          </div>
+
+          <div class="config-block">
+            <h3>Live Sources</h3>
+            <div class="source-grid">
+              <div class="source-card">
+                <div class="source-main">
+                  <span class="source-label">Audio stream</span>
+                  <strong id="transcriptionSourceLabel">Transcription</strong>
+                  <p id="transcriptionSourceDetail">No stream connected.</p>
+                </div>
+                <span id="transcriptionSourcePill" class="source-pill">off</span>
+                <div class="source-actions">
+                  <button id="startMicButton" type="button" class="button primary">Connect Mic</button>
+                  <button id="stopMicButton" type="button" class="button danger" disabled>Disconnect</button>
+                </div>
+              </div>
+
+              <div class="source-card compact">
+                <div class="source-main">
+                  <span class="source-label">Vision stream</span>
+                  <strong id="visionSourceLabel">VLM</strong>
+                  <p id="visionSourceDetail">No provider configured.</p>
+                </div>
+                <span id="visionSourcePill" class="source-pill">off</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="config-block">
+            <h3>Cues</h3>
+            <ul id="cueList" class="pill-list"></ul>
+          </div>
+
+          <details class="runtime-editor">
+            <summary>Configure cues</summary>
+            <form id="runtimeForm" class="runtime-form">
+              <fieldset>
+                <legend>Cue types</legend>
+                <label class="toggle-row">
+                  <input id="heartbeatPunctuationInput" type="checkbox" checked />
+                  <span>Punctuation</span>
+                </label>
+                <label class="toggle-row split">
+                  <span>
+                    <input id="heartbeatWordCountInput" type="checkbox" checked />
+                    Word count
+                  </span>
+                  <input id="wordCountThresholdInput" type="number" min="1" step="1" value="24" aria-label="Word count threshold" />
+                </label>
+                <label class="toggle-row split">
+                  <span>
+                    <input id="heartbeatTimeInput" type="checkbox" checked />
+                    Interval
+                  </span>
+                  <input id="timeIntervalInput" type="number" min="1" step="1" value="12" aria-label="Interval seconds" />
+                </label>
+                <label class="toggle-row">
+                  <input id="heartbeatSilenceInput" type="checkbox" checked />
+                  <span>Idle observation</span>
+                </label>
+                <label class="toggle-row split">
+                  <span>
+                    <input id="hookTextInput" type="checkbox" />
+                    Text
+                  </span>
+                  <input id="hookTextPatternsInput" type="text" value="cue,reset,new scene" aria-label="Text cue patterns" />
+                </label>
+                <label class="toggle-row">
+                  <input id="hookSpeakerChangedInput" type="checkbox" />
+                  <span>Speaker changed</span>
+                </label>
+              </fieldset>
+
+              <button type="submit" class="button primary wide">Apply</button>
+            </form>
+          </details>
+
+          <details class="details-block">
+            <summary>Programs & tools</summary>
+            <div class="details-grid">
+              <div>
+                <h3>Programs</h3>
+                <ul id="programList" class="compact-list"></ul>
+              </div>
+              <div>
+                <h3>Tools</h3>
+                <ul id="toolList" class="compact-list"></ul>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <section class="panel composer-panel">
+          <div class="panel-header">
+            <div>
+              <span class="eyebrow">Testing</span>
+              <h2>Inject Observations</h2>
+            </div>
+          </div>
+
+          <div class="segmented-control" role="tablist" aria-label="Observation input mode">
+            <button type="button" class="segment active" data-input-mode="transcript">Transcript</button>
+            <button type="button" class="segment" data-input-mode="replay">Replay</button>
+            <button type="button" class="segment" data-input-mode="vision">Vision</button>
+            <button type="button" class="segment" data-input-mode="signal">Signal</button>
+            <button type="button" class="segment" data-input-mode="json">JSON</button>
+          </div>
+
+          <div class="input-pane active" data-input-pane="transcript">
+            <form id="transcriptForm" class="form-stack">
+              <label for="transcriptInput">Transcript Segment</label>
+              <textarea id="transcriptInput" rows="6">make the room feel like a glowing underwater cathedral</textarea>
+              <div class="field-row">
+                <label>
+                  Speaker
+                  <input id="speakerInput" type="text" value="speaker_0" />
+                </label>
+                <button type="submit" class="button primary">Send</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="input-pane" data-input-pane="replay" hidden>
+            <div class="form-stack">
+              <label for="replayInput">Transcript Replay</label>
+              <textarea id="replayInput" rows="11">[00:00:00] Speaker A: I want a slow moving desert at sunset.
+[00:00:03] Speaker A: Now make it more liquid and reflective.
+[00:00:07] Speaker B: Can it feel less literal and more like a memory?
+[00:00:12] Speaker A: Reset the scene into a bright paper airplane flying through fog.</textarea>
+              <div class="field-row">
+                <label>
+                  Delay ms
+                  <input id="replayDelayInput" type="number" value="900" min="0" step="100" />
+                </label>
+                <button id="startReplayButton" type="button" class="button primary">Start</button>
+                <button id="stopReplayButton" type="button" class="button danger" disabled>Stop</button>
+              </div>
+              <button id="sendIdleButton" type="button" class="button secondary wide">Send Idle Observation</button>
+            </div>
+          </div>
+
+          <div class="input-pane" data-input-pane="vision" hidden>
+            <form id="visionForm" class="form-stack">
+              <label for="visionInput">VLM Description</label>
+              <textarea id="visionInput" rows="7">The current frame is a soft abstract projection with blue motion trails.</textarea>
+              <button type="submit" class="button primary wide">Send Vision</button>
+            </form>
+          </div>
+
+          <div class="input-pane" data-input-pane="signal" hidden>
+            <form id="signalForm" class="form-stack">
+              <label>Signal Value</label>
+              <div class="field-row equal">
+                <input id="signalNameInput" type="text" value="audio.energy" aria-label="Signal name" />
+                <input id="signalValueInput" type="text" value="0.72" aria-label="Signal value" />
+              </div>
+              <button type="submit" class="button primary wide">Send Signal</button>
+            </form>
+          </div>
+
+          <div class="input-pane" data-input-pane="json" hidden>
+            <form id="jsonForm" class="form-stack">
+              <label for="jsonInput">Raw Observation JSON</label>
+              <textarea id="jsonInput" rows="11">{
+  "type": "transcription.stream_idle",
+  "source": "playground",
+  "payload": {
+    "event": "stream_idle",
+    "idleForSeconds": 8,
+    "thresholdSeconds": 8
+  }
+}</textarea>
+              <button type="submit" class="button primary wide">Send Observation</button>
+            </form>
+          </div>
+        </section>
+      </aside>
+
+      <section class="stage">
+        <section class="prompt-strip">
+          <div>
+            <span class="eyebrow">Current Output</span>
+            <h2>Video Prompt</h2>
+          </div>
+          <div id="currentPrompt" class="current-prompt muted">No video prompt yet.</div>
+          <button id="clearActionsButton" type="button" class="button secondary">Clear</button>
+        </section>
+
+        <section class="metric-grid">
+          <div class="metric">
+            <span class="metric-label">Observations</span>
+            <strong id="observationCountMetric">0</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Decisions</span>
+            <strong id="decisionCountMetric">0</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Actions</span>
+            <strong id="actionCountMetric">0</strong>
+          </div>
+          <div class="metric metric-wide">
+            <span class="metric-label">Last Cue</span>
+            <strong id="lastCueMetric">none</strong>
+          </div>
+          <strong id="traceCountMetric" class="visually-hidden">0</strong>
+        </section>
+
+        <section class="panel decision-panel">
+          <div class="panel-header compact">
+            <div>
+              <span class="eyebrow">Model Loop</span>
+              <h2>Decision Timeline</h2>
+            </div>
+          </div>
+          <ol id="decisionList" class="timeline-list"></ol>
+        </section>
+      </section>
+
+      <aside class="rail rail-right">
+        <section class="panel inspector-panel">
+          <div class="panel-header compact">
+            <div>
+              <span class="eyebrow">Inspector</span>
+              <h2 id="inspectorTitle">Nothing selected</h2>
+            </div>
+          </div>
+          <p id="inspectorSubtitle" class="inspector-subtitle">Click a config item, decision, action, observation, or trace item.</p>
+          <pre id="inspectorBody" class="inspector-body">{}</pre>
+        </section>
+
+        <section class="panel state-panel">
+          <div class="panel-header compact">
+            <div>
+              <span class="eyebrow">State</span>
+              <h2>Transcript & Signals</h2>
+            </div>
+          </div>
+          <div class="state-grid">
+            <div>
+              <h3>Transcript</h3>
+              <pre id="transcriptState" class="text-box"></pre>
+            </div>
+            <div>
+              <h3>Signals</h3>
+              <pre id="signalsState" class="text-box"></pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel activity-panel">
+          <div class="panel-header compact">
+            <div>
+              <span class="eyebrow">Recent</span>
+              <h2>Activity</h2>
+            </div>
+          </div>
+          <div class="activity-columns">
+            <div>
+              <h3>Actions</h3>
+              <ol id="actionList" class="feed-list compact"></ol>
+            </div>
+            <div>
+              <h3>Observations</h3>
+              <ol id="observationList" class="feed-list compact"></ol>
+            </div>
+            <div>
+              <h3>Trace</h3>
+              <ol id="traceList" class="feed-list compact"></ol>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel log-panel compact-log">
+          <div class="panel-header compact">
+            <div>
+              <span class="eyebrow">Transport</span>
+              <h2>Log</h2>
+            </div>
+            <button id="clearLogButton" type="button" class="button secondary small">Clear</button>
+          </div>
+          <ol id="logList" class="feed-list compact"></ol>
+        </section>
+      </aside>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

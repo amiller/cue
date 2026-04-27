@@ -9,16 +9,19 @@ import {
 } from "./protocol.js";
 
 export interface DecisionSnapshot {
-  kind?: "heartbeat" | "hook";
+  kind?: "cue" | "observation";
   name: string;
   reason: string;
   timestamp: number;
+  metadata?: JsonObject;
 }
 
 export interface DecisionTraceEntry {
   kind: "trace";
   call: ToolCall;
   result: ToolResult;
+  cue: DecisionSnapshot;
+  /** @deprecated Use cue. */
   heartbeat: DecisionSnapshot;
   observationId?: string;
   sourceWindow?: SourceWindow;
@@ -29,6 +32,8 @@ export interface ToolCallDecision {
   kind: "tool_call";
   call: ToolCall;
   result: ToolResult;
+  cue: DecisionSnapshot;
+  /** @deprecated Use cue. */
   heartbeat: DecisionSnapshot;
   timestamp: number;
   observationId?: string;
@@ -44,6 +49,8 @@ export interface PassDecisionSpan {
   endedAt: number;
   program?: string;
   reasons: Record<string, number>;
+  cueNames: Record<string, number>;
+  /** @deprecated Use cueNames. */
   heartbeatNames: Record<string, number>;
   resultStatuses: Record<ToolResult["status"], number>;
   eligibleToolNames: string[];
@@ -56,7 +63,9 @@ export interface PassDecisionSpan {
 export type DecisionHistoryItem = ToolCallDecision | PassDecisionSpan;
 
 export interface DecisionRecordContext {
-  heartbeat: Heartbeat;
+  cue?: Heartbeat;
+  /** @deprecated Use cue. */
+  heartbeat?: Heartbeat;
   observation: Observation;
   sourceWindow?: SourceWindow;
   eligibleTools?: ToolSpec[];
@@ -96,13 +105,14 @@ export class DecisionHistory {
   }
 
   record(call: ToolCall, result: ToolResult, context: DecisionRecordContext): DecisionHistoryItem {
-    const heartbeat = snapshotHeartbeat(context.heartbeat);
+    const cue = snapshotCue(contextCue(context));
     const eligibleToolNames = sortedToolNames(context.eligibleTools ?? []);
     const traceEntry: DecisionTraceEntry = {
       kind: "trace",
       call,
       result,
-      heartbeat,
+      cue,
+      heartbeat: cue,
       observationId: context.observation.id,
       sourceWindow: context.sourceWindow,
       eligibleToolNames
@@ -113,8 +123,8 @@ export class DecisionHistory {
 
     const item =
       call.tool === "observe.pass"
-        ? this.recordPass(call, result, heartbeat, context, eligibleToolNames)
-        : this.recordToolCall(call, result, heartbeat, context, eligibleToolNames);
+        ? this.recordPass(call, result, cue, context, eligibleToolNames)
+        : this.recordToolCall(call, result, cue, context, eligibleToolNames);
 
     trimStart(this.history, this.maxHistoryItems);
     return item;
@@ -147,7 +157,7 @@ export class DecisionHistory {
   private recordToolCall(
     call: ToolCall,
     result: ToolResult,
-    heartbeat: DecisionSnapshot,
+    cue: DecisionSnapshot,
     context: DecisionRecordContext,
     eligibleToolNames: string[]
   ): ToolCallDecision {
@@ -155,7 +165,8 @@ export class DecisionHistory {
       kind: "tool_call",
       call,
       result,
-      heartbeat,
+      cue,
+      heartbeat: cue,
       timestamp: call.timestamp,
       observationId: context.observation.id,
       sourceWindow: context.sourceWindow,
@@ -168,7 +179,7 @@ export class DecisionHistory {
   private recordPass(
     call: ToolCall,
     result: ToolResult,
-    heartbeat: DecisionSnapshot,
+    cue: DecisionSnapshot,
     context: DecisionRecordContext,
     eligibleToolNames: string[]
   ): PassDecisionSpan {
@@ -181,7 +192,8 @@ export class DecisionHistory {
       last.count += 1;
       last.endedAt = call.timestamp;
       increment(last.reasons, reason);
-      increment(last.heartbeatNames, heartbeat.name);
+      increment(last.cueNames, cue.name);
+      increment(last.heartbeatNames, cue.name);
       increment(last.resultStatuses, result.status);
       last.lastReason = reason;
       last.lastConfidence = call.confidence;
@@ -201,7 +213,8 @@ export class DecisionHistory {
       endedAt: call.timestamp,
       program: call.program,
       reasons: { [reason]: 1 },
-      heartbeatNames: { [heartbeat.name]: 1 },
+      cueNames: { [cue.name]: 1 },
+      heartbeatNames: { [cue.name]: 1 },
       resultStatuses: { ok: 0, rejected: 0, error: 0, [result.status]: 1 },
       eligibleToolNames,
       lastReason: reason,
@@ -233,9 +246,9 @@ export function renderDecisionItem(item: DecisionHistoryItem, referenceNow?: num
     const duration = Math.max(0, item.endedAt - item.startedAt);
     const age = ageSuffix(item.endedAt, referenceNow);
     const topReason = topKey(item.reasons);
-    const topHeartbeat = topKey(item.heartbeatNames);
+    const topCue = topKey(item.cueNames ?? item.heartbeatNames);
     const plural = item.count === 1 ? "time" : "times";
-    return `Passed ${item.count} ${plural} over ${duration.toFixed(0)}s${age}: mostly ${topReason}; heartbeat=${topHeartbeat}.`;
+    return `Passed ${item.count} ${plural} over ${duration.toFixed(0)}s${age}: mostly ${topReason}; cue=${topCue}.`;
   }
 
   const age = ageSuffix(item.timestamp, referenceNow);
@@ -244,13 +257,22 @@ export function renderDecisionItem(item: DecisionHistoryItem, referenceNow?: num
   return `Called ${item.call.tool}${age}: status=${item.result.status}, args=${args}.${reason}`;
 }
 
-function snapshotHeartbeat(heartbeat: Heartbeat): DecisionSnapshot {
+function snapshotCue(cue: Heartbeat): DecisionSnapshot {
   return {
-    kind: heartbeat.kind,
-    name: heartbeat.name,
-    reason: heartbeat.reason,
-    timestamp: heartbeat.timestamp
+    kind: cue.kind,
+    name: cue.name,
+    reason: cue.reason,
+    timestamp: cue.timestamp,
+    metadata: cue.metadata
   };
+}
+
+function contextCue(context: DecisionRecordContext): Heartbeat {
+  const cue = context.cue ?? context.heartbeat;
+  if (!cue) {
+    throw new Error("DecisionRecordContext requires a cue.");
+  }
+  return cue;
 }
 
 function sortedToolNames(tools: ToolSpec[]): string[] {

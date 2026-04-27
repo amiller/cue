@@ -1,25 +1,29 @@
 import {
   AssemblyBlocks,
+  IdleCue,
+  IntervalCue,
   MappedActionTool,
-  PunctuationHeartbeat,
+  PunctuationCue,
   PromptAssembler,
   CueHarness,
   LLMProvider,
-  SilenceHeartbeat,
-  TimeHeartbeat,
   Triggers,
-  WordCountHeartbeat
+  WordCountCue
 } from "../../packages/core/src/index.js";
-import type { CueServerConfig } from "../../packages/server/src/index.js";
+import {
+  deepgramTranscriptionProvider,
+  type CueServerConfig
+} from "../../packages/server/src/index.js";
 
 const TOOL_NAME = "video.update_realtime_prompt";
+const idleTimeoutSeconds = Number(process.env.CUE_TRANSCRIPTION_IDLE_SECONDS ?? 60);
 
 class RealtimeVideoPromptProvider implements LLMProvider {
   private readonly resetWords = ["reset", "new scene", "cut to", "switch to"];
   private readonly assembler = new PromptAssembler({
     system:
       "You are a silent realtime video control model. Use the eligible tool when speech asks for a visual change; otherwise pass.",
-    userTemplate: "Heartbeat: {{heartbeatName}} because {{heartbeatReason}}\n\n{{blocks}}",
+    userTemplate: "Cue: {{cueName}} because {{cueReason}}\n\n{{blocks}}",
     blocks: [
       AssemblyBlocks.transcriptAttention({
         attention: { windowSeconds: 60, maxSegments: 8, recentSeconds: 3 },
@@ -35,7 +39,7 @@ class RealtimeVideoPromptProvider implements LLMProvider {
     maxUserChars: 5000
   });
 
-  infer({ programName, state, heartbeat, observation, tools }: Parameters<LLMProvider["infer"]>[0]) {
+  infer({ programName, state, cue, observation, tools }: Parameters<LLMProvider["infer"]>[0]) {
     if (!tools.some((tool) => tool.name === TOOL_NAME)) {
       return [{ tool: "observe.pass", arguments: { reason: "Video prompt tool is not eligible." } }];
     }
@@ -43,19 +47,22 @@ class RealtimeVideoPromptProvider implements LLMProvider {
     const assembly = this.assembler.assemble({
       programName,
       state,
-      heartbeat,
+      cue,
       observation,
       tools
     });
 
-    const transcript = state.transcriptText({ maxChars: 1000, windowSeconds: 60, now: heartbeat.timestamp });
-    if (!transcript) {
+    const transcript = state.transcriptText({ maxChars: 1000, windowSeconds: 60, now: cue.timestamp });
+    const isStreamIdle = observation.type === "transcription.stream_idle";
+    if (!transcript && !isStreamIdle) {
       return [{ tool: "observe.pass", arguments: { reason: "No speech context yet." } }];
     }
 
     const vision = state.latestVisionDescription ?? "abstract realtime video";
     const reset = this.resetWords.some((word) => transcript.toLowerCase().includes(word));
-    const subject = transcript.split(/\s+/).slice(-10).join(" ").replace(/[.!?]+$/, "");
+    const subject =
+      transcript.split(/\s+/).slice(-10).join(" ").replace(/[.!?]+$/, "") ||
+      "the current visual world during an idle transcription stream";
     const prompt = [
       `Realtime video responding to live speech: ${subject}.`,
       `Current frame context: ${vision}.`,
@@ -107,21 +114,30 @@ function realtimeVideoPromptTool(): MappedActionTool {
 
 export default {
   port: 8790,
+  transcriptionProvider: deepgramTranscriptionProvider({
+    apiKey: process.env.DEEPGRAM_API_KEY,
+    model: process.env.DEEPGRAM_MODEL ?? "nova-3",
+    language: "en-US",
+    interimResults: true,
+    utteranceEndMs: 1000,
+    idleTimeoutSeconds,
+    idleRepeatSeconds: idleTimeoutSeconds
+  }),
   createHarness({ sessionId }) {
     return new CueHarness({
       sessionId,
-      heartbeats: [
-        new PunctuationHeartbeat(),
-        new WordCountHeartbeat(30),
-        new TimeHeartbeat(15),
-        new SilenceHeartbeat(2)
+      cues: [
+        new PunctuationCue(),
+        new WordCountCue(30),
+        new IntervalCue(15),
+        new IdleCue()
       ],
       programs: [
         {
           name: "realtime-video-prompt-control",
           llmProvider: new RealtimeVideoPromptProvider(),
           allowedTools: [TOOL_NAME],
-          triggers: [Triggers.onHeartbeat("punctuation", "word_count", "time", "silence")]
+          triggers: [Triggers.onCue("punctuation", "word_count", "interval", "idle")]
         }
       ],
       tools: [realtimeVideoPromptTool()]

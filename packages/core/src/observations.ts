@@ -5,6 +5,13 @@ import {
   normalizeObservation
 } from "./protocol.js";
 
+export type TranscriptionStreamEvent =
+  | "stream_opened"
+  | "speech_started"
+  | "utterance_end"
+  | "stream_idle"
+  | "stream_closed";
+
 export function transcriptObservation(
   text: string,
   options: {
@@ -28,6 +35,35 @@ export function transcriptObservation(
       ...(options.end !== undefined ? { end: options.end } : {}),
       ...(options.confidence !== undefined ? { confidence: options.confidence } : {}),
       ...(options.words ? { words: options.words as unknown as JsonObject[] } : {})
+    },
+    source: options.source ?? "transcription",
+    timestamp: options.timestamp
+  });
+}
+
+export function transcriptionStreamObservation(
+  event: TranscriptionStreamEvent,
+  options: {
+    source?: string;
+    timestamp?: number;
+    idleForSeconds?: number;
+    thresholdSeconds?: number;
+    providerEvent?: JsonObject;
+    metadata?: JsonObject;
+  } = {}
+): Observation {
+  return normalizeObservation({
+    type: `transcription.${event}`,
+    payload: {
+      event,
+      ...(options.idleForSeconds !== undefined
+        ? { idleForSeconds: options.idleForSeconds }
+        : {}),
+      ...(options.thresholdSeconds !== undefined
+        ? { thresholdSeconds: options.thresholdSeconds }
+        : {}),
+      ...(options.providerEvent ? { providerEvent: options.providerEvent } : {}),
+      ...(options.metadata ? options.metadata : {})
     },
     source: options.source ?? "transcription",
     timestamp: options.timestamp

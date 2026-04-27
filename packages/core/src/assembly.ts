@@ -10,9 +10,12 @@ import { DecisionHistoryItem, DecisionHistoryReadOptions, renderDecisionItem } f
 import { MemoryMap, WeightedMemory, WeightedMemoryEntry, WeightedMemoryReadOptions } from "./memory.js";
 
 export interface AssemblyContext {
+  sessionId?: string;
   programName: string;
   state: ConversationState;
-  heartbeat: Heartbeat;
+  cue?: Heartbeat;
+  /** @deprecated Use cue. */
+  heartbeat?: Heartbeat;
   observation: Observation;
   tools: ToolSpec[];
   memories?: MemoryMap;
@@ -70,6 +73,7 @@ export class PromptAssembler {
   }
 
   assemble(context: AssemblyContext): PromptAssembly {
+    const cue = contextCue(context);
     const renderedBlocks = this.renderBlocks(context);
     const blockText = renderedBlocks.map((block) => this.blockFormatter(block)).join("\n\n");
     const template = renderPromptText(this.userTemplate, context);
@@ -85,8 +89,10 @@ export class PromptAssembler {
         blockCount: renderedBlocks.length,
         userChars: user.length,
         systemChars: system.length,
-        heartbeatName: context.heartbeat.name,
-        heartbeatReason: context.heartbeat.reason
+        cueName: cue.name,
+        cueReason: cue.reason,
+        heartbeatName: cue.name,
+        heartbeatReason: cue.reason
       }
     };
   }
@@ -174,7 +180,7 @@ export const AssemblyBlocks = {
       render(context) {
         const attention = buildTranscriptAttentionWindow(context.state, {
           ...options.attention,
-          now: options.attention?.now ?? context.heartbeat.timestamp
+          now: options.attention?.now ?? contextCue(context).timestamp
         });
         return renderTranscriptAttention(attention, options.render);
       }
@@ -246,14 +252,14 @@ export const AssemblyBlocks = {
           maxItems: 8,
           includePassSpans: true,
           ...options.read,
-          now: options.read?.now ?? context.heartbeat.timestamp
+          now: options.read?.now ?? contextCue(context).timestamp
         };
         const items = context.state.decisionHistory.recent(readOptions);
         if (items.length === 0) return undefined;
         return items
           .map((item) =>
             options.renderItem
-              ? options.renderItem(item, readOptions.now ?? context.heartbeat.timestamp)
+              ? options.renderItem(item, readOptions.now ?? contextCue(context).timestamp)
               : renderDecisionItem(item, readOptions.now)
           )
           .join("\n");
@@ -284,11 +290,14 @@ function renderPromptText(text: PromptText, context: AssemblyContext): string {
 }
 
 function applyTemplate(template: string, context: AssemblyContext, blocks: string): string {
+  const cue = contextCue(context);
   const variables: Record<string, string> = {
     blocks,
     programName: context.programName,
-    heartbeatName: context.heartbeat.name,
-    heartbeatReason: context.heartbeat.reason,
+    cueName: cue.name,
+    cueReason: cue.reason,
+    heartbeatName: cue.name,
+    heartbeatReason: cue.reason,
     observationType: context.observation.type,
     toolNames: context.tools.map((tool) => tool.name).join(", ")
   };
@@ -311,4 +320,12 @@ function truncateText(text: string, maxChars?: number): string {
   if (maxChars === undefined || text.length <= maxChars) return text;
   if (maxChars <= 0) return "";
   return text.slice(Math.max(0, text.length - maxChars)).trimStart();
+}
+
+function contextCue(context: AssemblyContext): Heartbeat {
+  const cue = context.cue ?? context.heartbeat;
+  if (!cue) {
+    throw new Error("AssemblyContext requires a cue.");
+  }
+  return cue;
 }

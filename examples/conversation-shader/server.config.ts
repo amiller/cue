@@ -2,7 +2,7 @@ import {
   MappedActionTool,
   CueHarness,
   LLMProvider,
-  SignalThresholdHeartbeat,
+  SignalThresholdCue,
   Triggers
 } from "../../packages/core/src/index.js";
 import type { CueServerConfig } from "../../packages/server/src/index.js";
@@ -70,13 +70,13 @@ export default {
   createHarness({ sessionId }) {
     return new CueHarness({
       sessionId,
-      heartbeats: [new SignalThresholdHeartbeat("audio.energy", 0.45)],
+      cues: [new SignalThresholdCue("audio.energy", 0.45)],
       programs: [
         {
           name: "conversation-shader",
           llmProvider: new ConversationShaderProvider(),
           allowedTools: [TOOL_NAME],
-          triggers: [Triggers.onHeartbeat("signal_threshold")]
+          triggers: [Triggers.onCue("signal_threshold")]
         }
       ],
       tools: [affectShaderTool()]

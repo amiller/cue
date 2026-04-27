@@ -3,16 +3,21 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A TypeScript realtime cue harness for multimodal streams and model-selected tools.",
+  "description": "An MCP-friendly realtime cue harness for multimodal streams and model-selected tools.",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node --import tsx --test tests/*.test.ts",
     "server": "tsx packages/server/src/cli.ts",
-    "demo:but-coach": "tsx packages/server/src/cli.ts examples/but-coach/server.config.ts"
+    "mcp": "tsx packages/mcp/src/cli.ts",
+    "mcp:etherea": "CUE_SERVER_URL=http://localhost:8792 tsx packages/mcp/src/cli.ts",
+    "demo:but-coach": "tsx packages/server/src/cli.ts examples/but-coach/server.config.ts",
+    "playground:etherea": "tsx packages/server/src/cli.ts examples/etherea-prompt/server.config.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "ajv": "^8.17.1",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

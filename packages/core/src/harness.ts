@@ -15,15 +15,18 @@ import {
   normalizeToolCall
 } from "./protocol.js";
 import { ConversationState } from "./state.js";
-import { HeartbeatPolicy } from "./heartbeats.js";
+import { CuePolicy, HeartbeatPolicy } from "./heartbeats.js";
 import { HookPolicy } from "./hooks.js";
 import { Tool, ToolContext, ToolRegistry, defaultTools } from "./tools.js";
-import { Trigger, triggersMatch } from "./triggers.js";
+import { Trigger, TriggerPhase, hasObservationTrigger, triggersMatch } from "./triggers.js";
 
 export interface LLMProvider {
   infer(args: {
+    sessionId: string;
     programName: string;
     state: ConversationState;
+    cue: Heartbeat;
+    /** @deprecated Use cue. */
     heartbeat: Heartbeat;
     observation: Observation;
     tools: ToolSpec[];
@@ -31,6 +34,15 @@ export interface LLMProvider {
 }
 
 export type SemanticModel = LLMProvider;
+
+export type ActivationPolicy =
+  | "each"
+  | "coalesce"
+  | {
+      mode: "each" | "coalesce";
+      scope?: "observation";
+      priority?: string[];
+    };
 
 export interface SemanticProgram {
   name: string;
@@ -40,6 +52,7 @@ export interface SemanticProgram {
   triggerMode?: "any" | "all";
   description?: string;
   allowedTools?: string[];
+  activationPolicy?: ActivationPolicy;
 }
 
 export interface EventHandler {
@@ -52,6 +65,7 @@ export interface CueHarnessOptions {
   sessionId?: string;
   state?: ConversationState;
   llmProvider?: LLMProvider;
+  cues?: CuePolicy[];
   heartbeats?: HeartbeatPolicy[];
   hooks?: HookPolicy[];
   programs?: SemanticProgram[];
@@ -72,6 +86,7 @@ export class CueHarness {
   readonly sessionId: string;
   readonly state: ConversationState;
   readonly llmProvider?: LLMProvider;
+  readonly cues: CuePolicy[];
   readonly heartbeats: HeartbeatPolicy[];
   readonly hooks: HookPolicy[];
   readonly programs: SemanticProgram[];
@@ -84,8 +99,9 @@ export class CueHarness {
     this.sessionId = options.sessionId ?? newId();
     this.state = options.state ?? new ConversationState();
     this.llmProvider = options.llmProvider;
-    this.heartbeats = options.heartbeats ?? [];
-    this.hooks = options.hooks ?? [];
+    this.cues = options.cues ?? [...(options.heartbeats ?? []), ...(options.hooks ?? [])];
+    this.heartbeats = options.heartbeats ?? this.cues.filter(isHeartbeatPolicy);
+    this.hooks = options.hooks ?? this.cues.filter(isHookPolicy);
     this.programs = options.programs ?? [];
     this.eventHandlers = options.eventHandlers ?? [];
     this.transcriptWindowChars = options.transcriptWindowChars ?? 4000;
@@ -105,6 +121,7 @@ export class CueHarness {
     const result: HarnessResult = {
       sessionId: this.sessionId,
       observation,
+      cues: [],
       heartbeats: [],
       hooks: [],
       events: [],
@@ -112,23 +129,33 @@ export class CueHarness {
       toolResults: []
     };
 
-    for (const policy of this.heartbeats) {
-      const heartbeat = policy.maybeFire(observation, this.state);
-      if (!heartbeat) continue;
-
-      result.heartbeats.push(heartbeat);
-      const runResult = await this.runPrograms(observation, heartbeat);
-      result.events.push(...runResult.events);
-      result.toolCalls.push(...runResult.toolCalls);
-      result.toolResults.push(...runResult.toolResults);
+    const observationPulse = this.observationPulse(observation);
+    const observationRunResult = await this.runPrograms(observation, observationPulse, "observation");
+    if (
+      observationRunResult.events.length > 0 ||
+      observationRunResult.toolCalls.length > 0 ||
+      observationRunResult.toolResults.length > 0
+    ) {
+      result.cues.push(observationPulse);
+      result.heartbeats.push(observationPulse);
+      result.events.push(...observationRunResult.events);
+      result.toolCalls.push(...observationRunResult.toolCalls);
+      result.toolResults.push(...observationRunResult.toolResults);
     }
 
-    for (const policy of this.hooks) {
-      const hook = policy.maybeTrigger(observation, this.state);
-      if (!hook) continue;
+    const firedCues: Heartbeat[] = [];
+    for (const policy of this.cues) {
+      const cue = policy.maybeCue(observation, this.state);
+      if (!cue) continue;
 
-      result.hooks.push(hook);
-      const runResult = await this.runPrograms(observation, hook);
+      result.cues.push(cue);
+      if (isHookCue(cue)) result.hooks.push(cue);
+      else result.heartbeats.push(cue);
+      firedCues.push(cue);
+    }
+
+    if (firedCues.length > 0) {
+      const runResult = await this.runCuePrograms(observation, firedCues);
       result.events.push(...runResult.events);
       result.toolCalls.push(...runResult.toolCalls);
       result.toolResults.push(...runResult.toolResults);
@@ -148,7 +175,8 @@ export class CueHarness {
 
   private async runPrograms(
     observation: Observation,
-    heartbeat: Heartbeat
+    cue: Heartbeat,
+    phase: TriggerPhase
   ): Promise<ProgramRunResult> {
     const emitted: ProgramRunResult = {
       events: [],
@@ -157,61 +185,133 @@ export class CueHarness {
     };
 
     for (const program of this.programs) {
-      const triggerArgs = { observation, state: this.state, heartbeat };
+      if (phase === "observation" && !hasObservationTrigger(program.triggers)) {
+        continue;
+      }
+
+      const triggerArgs = { observation, state: this.state, cue, heartbeat: cue, phase };
       if (!triggersMatch(program.triggers, program.triggerMode ?? "any", triggerArgs)) {
         continue;
       }
 
-      const context: ToolContext = {
-        sessionId: this.sessionId,
-        state: this.state,
-        heartbeat,
-        observation,
-        programName: program.name,
-        lastCalledAt: new Map(this.toolRegistry.lastCalledAt)
-      };
-      const toolSpecs = this.toolRegistry.eligibleSpecs(context, {
-        allowedTools: program.allowedTools
+      mergeRunResult(emitted, await this.runProgram(program, observation, cue));
+    }
+
+    return emitted;
+  }
+
+  private async runCuePrograms(
+    observation: Observation,
+    cues: Heartbeat[]
+  ): Promise<ProgramRunResult> {
+    const emitted: ProgramRunResult = {
+      events: [],
+      toolCalls: [],
+      toolResults: []
+    };
+
+    for (const program of this.programs) {
+      const matchingCues = cues.filter((cue) => {
+        const triggerArgs = { observation, state: this.state, cue, heartbeat: cue, phase: "cue" as const };
+        return triggersMatch(program.triggers, program.triggerMode ?? "any", triggerArgs);
       });
-      const exposedToolNames = new Set(toolSpecs.map((tool) => tool.name));
-      const llmProvider = program.llmProvider ?? program.model ?? this.llmProvider;
-      if (!llmProvider) {
-        throw new Error(`Program '${program.name}' does not have an llmProvider.`);
+      if (matchingCues.length === 0) continue;
+
+      if (activationMode(program.activationPolicy) === "coalesce") {
+        mergeRunResult(
+          emitted,
+          await this.runProgram(
+            program,
+            observation,
+            coalescedCue(selectPrimaryCue(matchingCues, activationPriority(program.activationPolicy)), matchingCues)
+          )
+        );
+        continue;
       }
 
-      const outputs = await llmProvider.infer({
-        programName: program.name,
-        state: this.state,
-        heartbeat,
-        observation,
-        tools: toolSpecs
-      });
-
-      for (const output of outputs) {
-        if (isToolCall(output)) {
-          const call = normalizeToolCall({
-            ...output,
-            timestamp: output.timestamp ?? heartbeat.timestamp,
-            program: output.program ?? program.name
-          });
-          emitted.toolCalls.push(call);
-          const toolResult = await this.executeExposedCall(call, context, exposedToolNames);
-          emitted.toolResults.push(toolResult);
-          this.state.recordDecision(call, toolResult, {
-            heartbeat,
-            observation,
-            sourceWindow: this.state.sourceWindow(this.transcriptWindowChars),
-            eligibleTools: toolSpecs
-          });
-          continue;
-        }
-
-        const event = this.withEventDefaults(output, program.name);
-        emitted.events.push(event);
+      for (const cue of matchingCues) {
+        mergeRunResult(emitted, await this.runProgram(program, observation, cue));
       }
     }
 
     return emitted;
+  }
+
+  private async runProgram(
+    program: SemanticProgram,
+    observation: Observation,
+    cue: Heartbeat
+  ): Promise<ProgramRunResult> {
+    const emitted: ProgramRunResult = {
+      events: [],
+      toolCalls: [],
+      toolResults: []
+    };
+
+    const context: ToolContext = {
+      sessionId: this.sessionId,
+      state: this.state,
+      cue,
+      heartbeat: cue,
+      observation,
+      programName: program.name,
+      lastCalledAt: new Map(this.toolRegistry.lastCalledAt)
+    };
+    const toolSpecs = this.toolRegistry.eligibleSpecs(context, {
+      allowedTools: program.allowedTools
+    });
+    const exposedToolNames = new Set(toolSpecs.map((tool) => tool.name));
+    const llmProvider = program.llmProvider ?? program.model ?? this.llmProvider;
+    if (!llmProvider) {
+      throw new Error(`Program '${program.name}' does not have an llmProvider.`);
+    }
+
+    const outputs = await llmProvider.infer({
+      sessionId: this.sessionId,
+      programName: program.name,
+      state: this.state,
+      cue,
+      heartbeat: cue,
+      observation,
+      tools: toolSpecs
+    });
+
+    for (const output of outputs) {
+      if (isToolCall(output)) {
+        const call = normalizeToolCall({
+          ...output,
+          timestamp: output.timestamp ?? cue.timestamp,
+          program: output.program ?? program.name
+        });
+        emitted.toolCalls.push(call);
+        const toolResult = await this.executeExposedCall(call, context, exposedToolNames);
+        emitted.toolResults.push(toolResult);
+        this.state.recordDecision(call, toolResult, {
+          cue,
+          heartbeat: cue,
+          observation,
+          sourceWindow: this.state.sourceWindow(this.transcriptWindowChars),
+          eligibleTools: toolSpecs
+        });
+        continue;
+      }
+
+      const event = this.withEventDefaults(output, program.name);
+      emitted.events.push(event);
+    }
+
+    return emitted;
+  }
+
+  private observationPulse(observation: Observation): Heartbeat {
+    return {
+      kind: "observation",
+      name: observation.type,
+      reason: `observation ${observation.type}`,
+      timestamp: observation.timestamp,
+      observation,
+      metadata: { observationType: observation.type }
+    };
   }
 
   private async executeExposedCall(
@@ -242,3 +342,71 @@ export class CueHarness {
 }
 
 export { CueHarness as SemanticHarness };
+
+function isHeartbeatPolicy(policy: CuePolicy): policy is HeartbeatPolicy {
+  return typeof (policy as HeartbeatPolicy).maybeFire === "function";
+}
+
+function isHookPolicy(policy: CuePolicy): policy is HookPolicy {
+  return typeof (policy as HookPolicy).maybeTrigger === "function";
+}
+
+function isHookCue(cue: Heartbeat): boolean {
+  return cue.metadata?.cueKind === "event";
+}
+
+function mergeRunResult(target: ProgramRunResult, source: ProgramRunResult): void {
+  target.events.push(...source.events);
+  target.toolCalls.push(...source.toolCalls);
+  target.toolResults.push(...source.toolResults);
+}
+
+function activationMode(policy: ActivationPolicy | undefined): "each" | "coalesce" {
+  if (!policy) return "each";
+  if (typeof policy === "string") return policy;
+  return policy.mode;
+}
+
+function activationPriority(policy: ActivationPolicy | undefined): string[] {
+  if (!policy || typeof policy === "string") return [];
+  return policy.priority ?? [];
+}
+
+function selectPrimaryCue(cues: Heartbeat[], priority: string[]): Heartbeat {
+  if (priority.length === 0) return cues[0] as Heartbeat;
+  let selected = cues[0] as Heartbeat;
+  let selectedIndex = priorityIndex(selected.name, priority);
+  for (const cue of cues.slice(1)) {
+    const index = priorityIndex(cue.name, priority);
+    if (index < selectedIndex) {
+      selected = cue;
+      selectedIndex = index;
+    }
+  }
+  return selected;
+}
+
+function priorityIndex(name: string, priority: string[]): number {
+  const index = priority.indexOf(name);
+  return index === -1 ? Number.POSITIVE_INFINITY : index;
+}
+
+function coalescedCue(primary: Heartbeat, cues: Heartbeat[]): Heartbeat {
+  if (cues.length <= 1) return primary;
+  return {
+    ...primary,
+    reason: `${primary.reason}; coalesced cues: ${cues.map((cue) => cue.name).join(", ")}`,
+    metadata: {
+      ...(primary.metadata ?? {}),
+      coalesced: true,
+      coalescedCueNames: cues.map((cue) => cue.name),
+      coalescedCues: cues.map((cue) => ({
+        kind: cue.kind ?? "cue",
+        name: cue.name,
+        reason: cue.reason,
+        timestamp: cue.timestamp,
+        metadata: cue.metadata ?? {}
+      }))
+    }
+  };
+}

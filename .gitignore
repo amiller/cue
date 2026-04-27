@@ -3,6 +3,7 @@ dist/
 .env
 .env.*
 !.env.example
+.cue/runs/
 *.tsbuildinfo
 __pycache__/
 .pytest_cache/

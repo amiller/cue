@@ -5,13 +5,10 @@ video-specific. The reusable idea is a realtime semantic loop that assembles the
 right context at wake time, exposes eligible tools, and lets the model make a
 structured decision.
 
-Cue distinguishes two wake-up sources:
-
-- Heartbeats are cadence or shape checks: punctuation, word count, time, silence.
-- Hooks are intentional triggers: a target word, a UI event, a threshold crossing.
-
-Both can run the same model/tool loop, but keeping them separate makes it clear
-whether the model is inspecting ambient context or responding to a specific hit.
+Cue uses one wake-up primitive: a cue. Cues can be cadence or shape checks
+like punctuation, word count, or interval, and they can also be intentional hits
+like a target phrase, a speaker change, an idle transcription stream, a UI
+event, or a threshold crossing.
 
 For the But Coach demo, the IO loop is:
 
@@ -20,7 +17,7 @@ browser MediaRecorder audio
   -> Cue /sessions/:id/transcription websocket
   -> Deepgram streaming transcription
   -> transcript.segment observation
-  -> WordHook(["but"])
+  -> TextCue(["but"])
   -> Cerebras tool selection
   -> coach.interrupt_for_but action
 ```
@@ -117,7 +114,7 @@ older context:
 
 ```ts
 const window = buildTranscriptAttentionWindow(state, {
-  now: heartbeat.timestamp,
+  now: cue.timestamp,
   windowSeconds: 60,
   recentSeconds: 3,
   maxSegments: 8
@@ -142,7 +139,7 @@ long.
 ```ts
 const assembler = new PromptAssembler({
   system: "You are a silent realtime control model. Select a tool or pass.",
-  userTemplate: "Heartbeat: {{heartbeatName}} because {{heartbeatReason}}\n\n{{blocks}}",
+  userTemplate: "Cue: {{cueName}} because {{cueReason}}\n\n{{blocks}}",
   blocks: [
     AssemblyBlocks.transcriptAttention({
       priority: 100,
@@ -173,6 +170,11 @@ AssemblyBlocks.decisionHistory({
 });
 ```
 
+For Etherea drift, an idle transcription cue is not treated as “silence means
+pass.” It reuses the same source speech intent that produced the prior video
+prompt, then lets the model emit a continuation prompt with the updated video
+prompt history as guidance.
+
 ## Continuity Policy
 
 Etherea's `reset` field is a domain-specific instance of a general policy:
@@ -196,7 +198,7 @@ harness.
 ```text
 observations
   -> rolling state
-  -> heartbeat or hook
+  -> cue
   -> attention window
   -> compact decision history
   -> prompt assembly

@@ -1,17 +1,17 @@
 import {
   MappedActionTool,
   CueHarness,
+  IntervalCue,
   LLMProvider,
-  TimeHeartbeat,
   Triggers,
-  WordCountHeartbeat
+  WordCountCue
 } from "../../packages/core/src/index.js";
 import type { CueServerConfig } from "../../packages/server/src/index.js";
 
 const TOOL_NAME = "room.display_conversation_brief";
 
 class RollingDashboardProvider implements LLMProvider {
-  infer({ state, heartbeat, tools }: Parameters<LLMProvider["infer"]>[0]) {
+  infer({ state, cue, tools }: Parameters<LLMProvider["infer"]>[0]) {
     if (!tools.some((tool) => tool.name === TOOL_NAME)) {
       return [{ tool: "observe.pass", arguments: { reason: "Dashboard update is not eligible." } }];
     }
@@ -30,7 +30,7 @@ class RollingDashboardProvider implements LLMProvider {
           topic,
           summary: text.slice(-240) || "No conversation yet.",
           openQuestions,
-          lastHeartbeat: heartbeat.name
+          lastCue: cue.name
         },
         confidence: 0.76
       }
@@ -49,7 +49,7 @@ function roomBriefTool(): MappedActionTool {
         topic: { type: "string" },
         summary: { type: "string" },
         openQuestions: { type: "array", items: { type: "string" } },
-        lastHeartbeat: { type: "string" }
+        lastCue: { type: "string" }
       },
       required: ["topic", "summary"]
     },
@@ -62,13 +62,13 @@ export default {
   createHarness({ sessionId }) {
     return new CueHarness({
       sessionId,
-      heartbeats: [new WordCountHeartbeat(20), new TimeHeartbeat(10)],
+      cues: [new WordCountCue(20), new IntervalCue(10)],
       programs: [
         {
           name: "rolling-dashboard",
           llmProvider: new RollingDashboardProvider(),
           allowedTools: [TOOL_NAME],
-          triggers: [Triggers.onHeartbeat("word_count", "time")]
+          triggers: [Triggers.onCue("word_count", "interval")]
         }
       ],
       tools: [roomBriefTool()]

@@ -16,14 +16,15 @@ tools, then records the model's decision.
 ```text
 live signal
   -> observation
-  -> hook or heartbeat fires
+  -> cue fires
   -> model sees state + eligible tools
   -> model calls a tool or observe.pass
   -> host app performs the action
 ```
 
-Cue is not a voice-agent framework. It is the layer that can wake a voice agent,
-control visuals, update a presenter display, trigger stage cues, or stay silent.
+Cue sits underneath voice agents and live interfaces. It can wake a voice agent,
+control visuals, update a presenter display, trigger stage cues, or affirm that
+the current state should hold.
 
 ## Provider Slots
 
@@ -37,27 +38,32 @@ vlmProvider
   images/video/world state -> vision.description or vision.frame observations
 
 llmProvider
-  Cue state + heartbeat/hook + eligible tools -> tool call or observe.pass
+  Cue state + cue + eligible tools -> tool call or observe.pass
 ```
 
-The first two providers produce observations. They do not choose actions.
+The first two providers produce observations. The LLM provider chooses actions.
 
-The LLM provider chooses tools. It sees the current state, the cue that woke it,
-and only the tools that are currently eligible.
+The LLM provider sees the current state, the cue that woke it, and the tools
+eligible at that moment.
 
-You can use the built-in providers, wrap another API, or skip a provider slot
-and send observations to Cue yourself over HTTP or WebSocket. Today Cue includes
+You can use the built-in providers, wrap another API, or send observations to
+Cue yourself over HTTP or WebSocket. Today Cue includes
 `deepgramTranscriptionProvider`, `voxtermTranscriptionProvider`, and
 `CerebrasLLMProvider`; VLMs are wired through the custom provider slot until a
 specific VLM adapter is added.
+
+Live providers can also emit lifecycle observations. For example, Deepgram and
+VoxTerm can emit `transcription.stream_idle` when their streams remain open and
+speech has been quiet past `idleTimeoutSeconds`; programs can wake on that with
+`new IdleCue()`.
 
 ```ts
 import {
   CerebrasLLMProvider,
   CueHarness,
   MappedActionTool,
+  TextCue,
   Triggers,
-  WordHook
 } from "./packages/core/src/index.js";
 import {
   customVLMProvider,
@@ -68,7 +74,7 @@ import type { CueServerConfig } from "./packages/server/src/index.js";
 const llmProvider = new CerebrasLLMProvider({
   apiKey: process.env.CEREBRAS_API_KEY,
   model: "qwen-3-235b-a22b-instruct-2507",
-  system: "You are a silent live-control model. Select one tool or pass.",
+  system: "You are a background live-control model. Select one tool or pass.",
   buildUserPrompt({ observation, state, tools }) {
     return [
       `Latest observation: ${JSON.stringify(observation.payload)}`,
@@ -86,7 +92,10 @@ export default {
     apiKey: process.env.DEEPGRAM_API_KEY,
     model: "nova-3",
     language: "en-US",
-    interimResults: true
+    interimResults: true,
+    utteranceEndMs: 1000,
+    idleTimeoutSeconds: 60,
+    idleRepeatSeconds: 60
   }),
 
   vlmProvider: customVLMProvider({
@@ -102,12 +111,12 @@ export default {
   createHarness({ sessionId, llmProvider }) {
     return new CueHarness({
       sessionId,
-      hooks: [new WordHook(["cue"])],
+      cues: [new TextCue(["cue"])],
       programs: [
         {
           name: "wake-on-name",
           llmProvider,
-          triggers: [Triggers.onHook("word")],
+          triggers: [Triggers.onCue("text")],
           allowedTools: ["presentation.wake_voice_agent"]
         }
       ],
@@ -115,7 +124,7 @@ export default {
         new MappedActionTool({
           name: "presentation.wake_voice_agent",
           description:
-            "Wake the voice agent only when the presenter intentionally addresses it by name.",
+            "Wake the voice agent when the presenter intentionally addresses it by name.",
           mapper: (call) => [{ type: "voice_agent.wake", payload: call.arguments }]
         })
       ]
@@ -132,14 +141,19 @@ import {
 } from "./packages/server/src/index.js";
 
 export default {
-  transcriptionProvider: voxtermTranscriptionProvider()
+  transcriptionProvider: voxtermTranscriptionProvider({
+    idleTimeoutSeconds: 60,
+    idleRepeatSeconds: 60
+  })
 } satisfies CueServerConfig;
 ```
 
-VoxTerm is local-first software; it does not currently expose a public streaming
-HTTP/WebSocket API. Cue's VoxTerm provider watches VoxTerm's live markdown
-transcript file and turns newly appended lines into `transcript.segment`
-observations. On macOS the default watched folder is:
+VoxTerm is local-first software. Cue's VoxTerm provider uses the live markdown
+transcript file as its streaming surface and turns newly appended lines into
+`transcript.segment` observations. It emits the same normalized lifecycle
+observations as other transcription providers, including
+`transcription.stream_idle` when the watched stream is quiet past
+`idleTimeoutSeconds`. On macOS the default watched folder is:
 
 ```text
 ~/Documents/voxterm-transcripts/.live
@@ -148,9 +162,12 @@ observations. On macOS the default watched folder is:
 The built-in server routes are:
 
 ```text
+/sessions/:id/agent          machine-readable manifest for tuning agents
+/sessions/:id/state          state, runtime config, tools, traces
+/sessions/:id/runtime        patch session cues and config-specific controls
 /sessions/:id/transcription  provider-specific transcription websocket
 /sessions/:id/vlm            frame/world-state websocket handled by vlmProvider
-/sessions/:id/observations   direct observation ingest, no provider required
+/sessions/:id/observations   direct observation ingest
 /sessions/:id/ws             generic realtime observation websocket
 ```
 
@@ -181,51 +198,179 @@ OSC, browser events, app telemetry, sensor values, or timers.
 Cue keeps rolling state per session: transcript, speaker turns, latest VLM
 description, signals, observations, and decision history.
 
-**Hook**
+**Cue**
 
-A specific wake condition.
-
-```ts
-new WordHook(["cue"])
-new SpeakerChangedHook()
-new SpeakerWordHook(["next"], { speaker: "presenter" })
-```
-
-Hooks are for intentional triggers: a word was spoken, a speaker changed, a VLM
-saw something, a control signal crossed a threshold.
-
-**Heartbeat**
-
-An arbitrary check-in.
+A deterministic wake condition. Cues can be exact triggers, cadence checks, or
+signal thresholds. The LLM still decides whether to act or pass after a cue
+fires.
 
 ```ts
-new TimeHeartbeat(10)
-new WordCountHeartbeat(30)
-new SilenceHeartbeat(2)
+new TextCue(["cue"])
+new SpeakerChangedCue()
+new WordCountCue(30)
+new IntervalCue(10)
+new IdleCue()
+new SignalThresholdCue("audio.energy", 0.45)
 ```
 
-Heartbeats are useful when the system should periodically inspect context even
-without a precise trigger.
+Older `Heartbeat` and `Hook` class names remain as compatibility aliases. New
+code should use `cues: [...]` and `Triggers.onCue(...)`.
 
 **Program**
 
-A model routine that runs when matching hooks or heartbeats fire.
+A model routine that runs when matching cues or observation triggers fire.
 
 **Tool**
 
-An action the model is allowed to choose. The only default tool is:
+An action the model is allowed to choose. Cue includes one default tool:
 
 ```text
 observe.pass
 ```
 
-Every effectful tool is defined by the host app with a name, description,
-schema, eligibility policy, and action mapper.
+`observe.pass` means the cue was heard and the current state should hold. Every
+effectful tool is defined by the host app with a name, description, schema,
+eligibility policy, and action mapper.
 
 **Decision History**
 
 Cue records every model tool call in a raw trace. The model-visible decision
 history keeps effectful calls and compacts repeated `observe.pass` decisions.
+
+**Run Recording**
+
+The server can persist each session as JSONL for replay and inspection:
+
+```ts
+export default {
+  recording: {
+    enabled: true,
+    dir: ".cue/runs"
+  }
+} satisfies CueServerConfig;
+```
+
+This writes:
+
+```text
+.cue/runs/<sessionId>/observations.jsonl
+.cue/runs/<sessionId>/decisions.jsonl
+.cue/runs/<sessionId>/actions.jsonl
+```
+
+Core Cue configs choose their recording behavior explicitly. The Etherea
+playground preset records by default; set `CUE_RECORDING_ENABLED=false` for a
+memory-resident run.
+
+## MCP Control Plane
+
+Cue is designed to be easy for agents to operate. The simplest way to explain
+that is MCP: run a Cue server, then connect an MCP client to inspect state,
+tune runtime parameters, replay transcripts, and debug traces.
+
+Start Cue:
+
+```bash
+npm run playground:etherea
+```
+
+Smoke-test the MCP adapter in another process:
+
+```bash
+npm --silent run mcp:etherea
+```
+
+The MCP adapter connects to `CUE_SERVER_URL` and defaults to
+`http://localhost:8792`. It exposes these tools:
+
+```text
+cue.get_manifest
+cue.get_state
+cue.get_trace
+cue.update_runtime
+cue.send_observation
+cue.send_transcript
+cue.replay_transcript
+cue.send_idle
+```
+
+For MCP clients that spawn stdio servers, use:
+
+```json
+{
+  "mcpServers": {
+    "cue": {
+      "command": "npm",
+      "args": ["--silent", "run", "mcp:etherea"],
+      "cwd": "/path/to/cue",
+      "env": {
+        "CUE_SERVER_URL": "http://localhost:8792",
+        "CUE_SESSION_ID": "demo"
+      }
+    }
+  }
+}
+```
+
+MCP is the friendly interface. Underneath it, a running Cue process also exposes
+a machine-readable HTTP manifest:
+
+```bash
+curl -s http://localhost:8792/sessions/demo/agent
+```
+
+The manifest tells an agent:
+
+```text
+which providers are configured
+which tools are exposed
+which cues can be patched
+which runtime profile knobs exist for this config
+where to read state, traces, and recordings
+how to inject observations or replay a run
+```
+
+The generic runtime patch shape is:
+
+```json
+{
+  "cues": [
+    { "type": "punctuation" },
+    { "type": "word_count", "threshold": 18 },
+    { "type": "interval", "intervalSeconds": 8 },
+    { "type": "idle" }
+  ]
+}
+```
+
+Configs can add their own profile controls while Cue core stays stable. The
+Etherea prompt preset exposes a `profile` object for tuning responsiveness and
+redundancy:
+
+```json
+{
+  "profile": {
+    "transcriptWindowSeconds": 55,
+    "transcriptMaxSegments": 6,
+    "priorPromptCount": 4,
+    "temperature": 0.65,
+    "updatePolicy": "Be responsive to concrete visual nouns. Pass on repeated refinements. Act when speech changes subject, motion, lighting, mood, palette, or camera."
+  }
+}
+```
+
+Patch it:
+
+```bash
+curl -s http://localhost:8792/sessions/demo/runtime \
+  -X PATCH \
+  -H 'content-type: application/json' \
+  -d @profile.json
+```
+
+The HTTP endpoints matter because they keep Cue usable from browser apps,
+scripts, tests, and agent clients. MCP is the first-class adapter over that
+contract, and HTTP remains the shared runtime surface.
 
 ## Minimal Example
 
@@ -236,8 +381,8 @@ import {
   CueHarness,
   LLMProvider,
   MappedActionTool,
+  TextCue,
   Triggers,
-  WordHook,
   transcriptObservation
 } from "./packages/core/src/index.js";
 
@@ -247,7 +392,7 @@ const llmProvider: LLMProvider = {
   infer({ observation, tools }) {
     const canWake = tools.some((tool) => tool.name === toolName);
     if (!canWake) {
-      return [{ tool: "observe.pass", arguments: { reason: "Wake tool unavailable." } }];
+      return [{ tool: "observe.pass", arguments: { reason: "Wake budget is cooling down." } }];
     }
 
     return [
@@ -263,11 +408,11 @@ const llmProvider: LLMProvider = {
 };
 
 const harness = new CueHarness({
-  hooks: [new WordHook(["cue"])],
+  cues: [new TextCue(["cue"])],
   programs: [
     {
       name: "voice-agent-wake",
-      triggers: [Triggers.onHook("word")],
+      triggers: [Triggers.onCue("text")],
       allowedTools: [toolName],
       llmProvider
     }
@@ -276,7 +421,7 @@ const harness = new CueHarness({
     new MappedActionTool({
       name: toolName,
       description:
-        "Wake the voice agent only when the presenter intentionally addresses it by name.",
+        "Wake the voice agent when the presenter intentionally addresses it by name.",
       inputSchema: {
         type: "object",
         properties: {
@@ -302,8 +447,8 @@ What happens:
 ```text
 1. transcriptObservation creates a transcript.segment observation.
 2. Cue stores it in session state.
-3. WordHook(["cue"]) fires.
-4. The program runs because it listens to Triggers.onHook("word").
+3. TextCue(["cue"]) fires.
+4. The program runs because it listens to Triggers.onCue("text").
 5. Cue exposes observe.pass plus presentation.wake_voice_agent.
 6. The model chooses presentation.wake_voice_agent.
 7. MappedActionTool turns that tool call into a voice_agent.wake action.
@@ -370,15 +515,51 @@ Cue owns the semantic loop. The host app owns real side effects.
 
 ## E2E Browser Demo
 
-The current browser demo is intentionally small. It is an end-to-end test of
-the runtime, not the main product idea.
+Cue includes two browser surfaces.
+
+The playground is a general Cue server test bench. It can send transcript
+segments, VLM descriptions, signals, arbitrary observations, replay saved
+transcripts, inspect recent observations, inspect decision history, and show
+tool-result actions. It is the easiest way to test Etherea-like workflows before
+wiring Cue into a real interface.
+
+Run the Etherea-style prompt server with the playground:
+
+```bash
+cp .env.example .env
+# fill in DEEPGRAM_API_KEY and CEREBRAS_API_KEY
+npm run playground:etherea
+```
+
+Open:
+
+```text
+http://localhost:8792
+```
+
+That config uses:
+
+```text
+Deepgram -> transcript.segment / transcription lifecycle observations
+Cerebras/Qwen -> model-selected video prompt tool calls
+Cue -> speech intent + decision history + eligible tools
+Playground -> replay, state inspection, action inspection
+```
+
+In the Etherea config, `IdleCue` is drift. When the transcription stream is
+idle, Cue reuses the same source speech intent that produced the previous video
+prompt and shows the model the updated prompt history. Silence becomes a
+continuation cue for the same spoken intent.
+
+The but-coach demo is intentionally small. It is an end-to-end runtime fixture
+for the mic-to-transcription-to-tool-call path.
 
 ```text
 browser mic
   -> Cue server
   -> Deepgram streaming transcription
   -> transcript.segment observation
-  -> WordHook
+  -> TextCue
   -> Cerebras tool selection
   -> browser action
 ```
@@ -405,7 +586,7 @@ DEEPGRAM_DIARIZE=true npm run demo:but-coach
 
 ## Diarization
 
-Diarization is metadata on transcript observations. It is not a separate agent.
+Diarization is speaker metadata on transcript observations.
 
 ```ts
 transcriptObservation("wait actually go now", {
@@ -419,13 +600,13 @@ transcriptObservation("wait actually go now", {
 ```
 
 Cue derives speaker turns from segment-level speaker labels or word-level
-speaker labels. Speaker-aware hooks can then react to turn changes or words
+speaker labels. Speaker-aware cues can then react to turn changes or words
 spoken by a specific speaker.
 
 ```ts
-new SpeakerChangedHook()
-new SpeakerTurnHook({ speaker: "speaker_1" })
-new SpeakerWordHook(["wait", "actually"], { speaker: "speaker_1" })
+new SpeakerChangedCue()
+new SpeakerTurnCue({ speaker: "speaker_1" })
+new SpeakerWordCue(["wait", "actually"], { speaker: "speaker_1" })
 ```
 
 ## Examples
@@ -434,13 +615,20 @@ new SpeakerWordHook(["wait", "actually"], { speaker: "speaker_1" })
 examples/but-coach
   E2E test fixture for mic -> Deepgram -> Cerebras -> tool action.
 
+examples/playground
+  Browser test bench for any Cue server config with a staticDir.
+
+examples/etherea-prompt
+  Etherea-style Cue server config for realtime video prompt control, served
+  through the playground.
+
 examples/voxterm-live
   Local VoxTerm transcript watcher. Run VoxTerm separately, then connect a Cue
   client to /sessions/:id/transcription to ingest new live transcript lines.
 
 examples/meeting-red-alert
   Live meeting interruption pattern. Useful when a meeting is treated as a live
-  presentation space, not as post-hoc notes.
+  presentation space with realtime stakes.
 
 examples/live-dashboard
   Realtime conversation summary pattern.
@@ -457,7 +645,7 @@ examples/realtime-video
 Tool descriptions matter. The model should see tools that explain exactly when
 they should be used.
 
-Good:
+Specific tool names:
 
 ```text
 presentation.wake_voice_agent
@@ -468,7 +656,7 @@ video.update_realtime_prompt
 meeting.flag_source_check_needed
 ```
 
-Bad:
+Too broad:
 
 ```text
 alert
@@ -476,8 +664,8 @@ update
 do_action
 ```
 
-Eligibility also matters. A tool can be hidden from the model when it is on
-cooldown or otherwise unavailable. `observe.pass` is always available.
+Eligibility also matters. A tool appears when it is ready to create value, such
+as after its cooldown has elapsed. `observe.pass` is always available.
 
 ## Prompt Assembly
 
@@ -486,12 +674,22 @@ Cue includes reusable prompt assembly blocks for realtime model decisions:
 ```ts
 import {
   AssemblyBlocks,
-  PromptAssembler
+  PromptAssembler,
+  renderActionBoundary
 } from "./packages/core/src/index.js";
 
 const assembler = new PromptAssembler({
-  system: "You are a silent realtime control model. Select a tool or pass.",
-  userTemplate: "Wake: {{heartbeatName}} because {{heartbeatReason}}\n\n{{blocks}}",
+  system: [
+    "You are a realtime control model. Select exactly one tool.",
+    renderActionBoundary({
+      actTool: "stage.trigger_scene_cue",
+      passTool: "observe.pass",
+      actWhen: ["The cue contains a clear stage direction or presenter intent."],
+      passWhen: ["The cue is ambient speech, repetition, logistics, or low-confidence intent."],
+      whenUncertain: "Call observe.pass."
+    })
+  ].join("\n\n"),
+  userTemplate: "Cue: {{cueName}} because {{cueReason}}\n\n{{blocks}}",
   blocks: [
     AssemblyBlocks.transcriptAttention({
       attention: { windowSeconds: 60, maxSegments: 8, recentSeconds: 3 }
@@ -521,11 +719,14 @@ npm run build
 
 ```text
 packages/core
-  protocol types, state, decision history, attention, assembly, heartbeats,
-  hooks, triggers, tool registry, model adapters, cue harness
+  protocol types, state, decision history, attention, assembly, cues, triggers,
+  tool registry, model adapters, cue harness
 
 packages/server
   standalone HTTP/WebSocket runtime with one harness per session
+
+packages/mcp
+  MCP stdio adapter over a running Cue server
 
 docs
   prompt creator patterns extracted from Etherea

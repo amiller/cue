@@ -7,6 +7,7 @@ import {
 import type { LLMProvider } from "./harness.js";
 
 type CerebrasInferArgs = Parameters<LLMProvider["infer"]>[0];
+type DynamicOption<T> = T | ((args: CerebrasInferArgs) => T);
 
 export interface CerebrasLLMProviderOptions {
   apiKey?: string;
@@ -14,9 +15,12 @@ export interface CerebrasLLMProviderOptions {
   endpoint?: string;
   system: string;
   buildUserPrompt: (args: CerebrasInferArgs) => string;
-  temperature?: number;
-  maxCompletionTokens?: number;
+  temperature?: DynamicOption<number>;
+  maxCompletionTokens?: DynamicOption<number>;
   fetchImplementation?: typeof fetch;
+  debug?: {
+    includePrompt?: boolean;
+  };
 }
 
 export type CerebrasToolModelOptions = CerebrasLLMProviderOptions;
@@ -55,9 +59,10 @@ export class CerebrasLLMProvider implements LLMProvider {
   private readonly endpoint: string;
   private readonly system: string;
   private readonly buildUserPrompt: CerebrasLLMProviderOptions["buildUserPrompt"];
-  private readonly temperature: number;
-  private readonly maxCompletionTokens: number;
+  private readonly temperature: DynamicOption<number>;
+  private readonly maxCompletionTokens: DynamicOption<number>;
   private readonly fetchImplementation: typeof fetch;
+  private readonly includePromptDebug: boolean;
 
   constructor(options: CerebrasLLMProviderOptions) {
     this.apiKey = options.apiKey ?? process.env.CEREBRAS_API_KEY;
@@ -69,6 +74,7 @@ export class CerebrasLLMProvider implements LLMProvider {
     this.temperature = options.temperature ?? 0;
     this.maxCompletionTokens = options.maxCompletionTokens ?? 256;
     this.fetchImplementation = options.fetchImplementation ?? fetch;
+    this.includePromptDebug = options.debug?.includePrompt ?? false;
   }
 
   async infer(args: Parameters<LLMProvider["infer"]>[0]): Promise<ModelOutput[]> {
@@ -77,6 +83,35 @@ export class CerebrasLLMProvider implements LLMProvider {
     }
 
     const { tools, nameMap } = toCerebrasTools(args.tools);
+    const userPrompt = this.buildUserPrompt(args);
+    const temperature = dynamicValue(this.temperature, args);
+    const maxCompletionTokens = dynamicValue(this.maxCompletionTokens, args);
+    const debugMetadata = this.includePromptDebug
+      ? {
+          llmRequest: {
+            provider: "cerebras",
+            model: this.model,
+            endpoint: this.endpoint,
+            sessionId: args.sessionId,
+            programName: args.programName,
+            temperature,
+            maxCompletionTokens,
+            cue: {
+              name: args.cue.name,
+              reason: args.cue.reason,
+              timestamp: args.cue.timestamp
+            },
+            system: this.system,
+            user: userPrompt,
+            tools: args.tools.map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              inputSchema: tool.inputSchema ?? {}
+            })),
+            providerToolNames: tools.map((tool) => tool.function.name)
+          }
+        }
+      : undefined;
     const response = await this.fetchImplementation(this.endpoint, {
       method: "POST",
       headers: {
@@ -87,14 +122,14 @@ export class CerebrasLLMProvider implements LLMProvider {
         model: this.model,
         messages: [
           { role: "system", content: this.system },
-          { role: "user", content: this.buildUserPrompt(args) }
+          { role: "user", content: userPrompt }
         ],
         tools,
         tool_choice: "required",
         parallel_tool_calls: false,
         stream: false,
-        temperature: this.temperature,
-        max_tokens: this.maxCompletionTokens
+        temperature,
+        max_tokens: maxCompletionTokens
       })
     });
 
@@ -112,7 +147,8 @@ export class CerebrasLLMProvider implements LLMProvider {
           tool: "observe.pass",
           arguments: {
             reason: message?.content ?? "Cerebras did not return a tool call."
-          }
+          },
+          metadata: debugMetadata
         }
       ];
     }
@@ -124,7 +160,8 @@ export class CerebrasLLMProvider implements LLMProvider {
         id: toolCall.id,
         tool: toolName,
         arguments: parseArguments(toolCall.function?.arguments),
-        reason: `Cerebras selected ${toolName}.`
+        reason: `Cerebras selected ${toolName}.`,
+        metadata: debugMetadata
       };
     });
   }
@@ -196,4 +233,8 @@ function parseArguments(raw: string | undefined): JsonObject {
     return {};
   }
   return parsed as JsonObject;
+}
+
+function dynamicValue<T>(value: DynamicOption<T>, args: CerebrasInferArgs): T {
+  return typeof value === "function" ? (value as (args: CerebrasInferArgs) => T)(args) : value;
 }

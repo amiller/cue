@@ -3,6 +3,12 @@ import { opendir, readFile, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { join, resolve } from "node:path";
 import type { TranscriptionConnection } from "../index.js";
+import {
+  JsonObject,
+  TranscriptionStreamEvent,
+  now,
+  transcriptionStreamObservation
+} from "../../../core/src/index.js";
 
 export interface VoxTermTranscriptionConfig {
   liveDir?: string;
@@ -10,6 +16,8 @@ export interface VoxTermTranscriptionConfig {
   pollIntervalMs?: number;
   ingestExisting?: boolean;
   source?: string;
+  idleTimeoutSeconds?: number;
+  idleRepeatSeconds?: number;
 }
 
 export interface VoxTermTranscriptionProvider {
@@ -41,7 +49,95 @@ export function connectVoxTermTranscription(
   let closed = false;
   let lastReadyFile: string | undefined;
   let hasSentWaiting = false;
+  let lastActivityAt = now();
+  let lastIdleEmittedAt: number | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let closedObservationEmitted = false;
   let inFlight: Promise<void> = Promise.resolve();
+
+  const sendError = (error: unknown): void => {
+    connection.send({ type: "voxterm.error", error: String((error as Error)?.message ?? error) });
+  };
+
+  const emitLifecycle = async (
+    event: TranscriptionStreamEvent,
+    payload: {
+      idleForSeconds?: number;
+      thresholdSeconds?: number;
+      providerEvent?: JsonObject;
+      metadata?: JsonObject;
+    } = {}
+  ): Promise<void> => {
+    const observation = transcriptionStreamObservation(event, {
+      ...payload,
+      source,
+      timestamp: now()
+    });
+    const results = await connection.ingestObservation(observation);
+    connection.send({
+      type: "transcriber.lifecycle",
+      event,
+      observation: observation as unknown as JsonObject,
+      results: results as unknown as JsonObject[]
+    });
+  };
+
+  const clearIdle = (): void => {
+    if (!idleTimer) return;
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  };
+
+  const scheduleIdle = (): void => {
+    clearIdle();
+    const idleTimeoutSeconds = config.idleTimeoutSeconds;
+    if (idleTimeoutSeconds === undefined || idleTimeoutSeconds <= 0 || closed) return;
+
+    if (
+      lastIdleEmittedAt !== undefined &&
+      lastIdleEmittedAt >= lastActivityAt &&
+      config.idleRepeatSeconds === undefined
+    ) {
+      return;
+    }
+
+    const nextIdleAt =
+      lastIdleEmittedAt !== undefined &&
+      lastIdleEmittedAt >= lastActivityAt &&
+      config.idleRepeatSeconds !== undefined
+        ? lastIdleEmittedAt + config.idleRepeatSeconds
+        : lastActivityAt + idleTimeoutSeconds;
+    const delayMs = Math.max(0, (nextIdleAt - now()) * 1000);
+
+    idleTimer = setTimeout(() => {
+      const thresholdSeconds = config.idleTimeoutSeconds;
+      if (closed || thresholdSeconds === undefined || thresholdSeconds <= 0) return;
+
+      const idleForSeconds = Math.max(0, now() - lastActivityAt);
+      if (idleForSeconds + 0.01 < thresholdSeconds) {
+        scheduleIdle();
+        return;
+      }
+
+      lastIdleEmittedAt = now();
+      emitLifecycle("stream_idle", {
+        idleForSeconds,
+        thresholdSeconds,
+        metadata: { liveDir: config.liveDir ?? defaultVoxTermLiveDir(), file: lastReadyFile ?? "" }
+      })
+        .then(scheduleIdle)
+        .catch(sendError);
+    }, delayMs);
+    idleTimer.unref?.();
+  };
+
+  const markActivity = (): void => {
+    lastActivityAt = now();
+    scheduleIdle();
+  };
+
+  void emitLifecycle("stream_opened").catch(sendError);
+  scheduleIdle();
 
   const poll = async (): Promise<void> => {
     if (closed) return;
@@ -68,23 +164,25 @@ export function connectVoxTermTranscription(
       source,
       cursors,
       pendingLines,
-      ingestExisting: config.ingestExisting ?? false
+      ingestExisting: config.ingestExisting ?? false,
+      markActivity,
+      emitLifecycle
     });
   };
 
   const interval = setInterval(() => {
-    inFlight = inFlight.then(poll).catch((error) => {
-      connection.send({ type: "voxterm.error", error: String(error?.message ?? error) });
-    });
+    inFlight = inFlight.then(poll).catch(sendError);
   }, pollIntervalMs);
 
-  inFlight = inFlight.then(poll).catch((error) => {
-    connection.send({ type: "voxterm.error", error: String(error?.message ?? error) });
-  });
+  inFlight = inFlight.then(poll).catch(sendError);
 
   const cleanup = (): void => {
     closed = true;
     clearInterval(interval);
+    clearIdle();
+    if (closedObservationEmitted) return;
+    closedObservationEmitted = true;
+    void emitLifecycle("stream_closed").catch(sendError);
   };
   connection.client.once("close", cleanup);
   return cleanup;
@@ -129,6 +227,16 @@ async function ingestFileAppend(
     cursors: Map<string, number>;
     pendingLines: Map<string, string>;
     ingestExisting: boolean;
+    markActivity(): void;
+    emitLifecycle(
+      event: TranscriptionStreamEvent,
+      payload?: {
+        idleForSeconds?: number;
+        thresholdSeconds?: number;
+        providerEvent?: JsonObject;
+        metadata?: JsonObject;
+      }
+    ): Promise<void>;
   }
 ): Promise<void> {
   const fileStat = await stat(args.file).catch(() => undefined);
@@ -161,6 +269,13 @@ async function ingestFileAppend(
     const parsed = parseVoxTermMarkdownLine(line);
     if (!parsed) continue;
 
+    args.markActivity();
+    const metadata = {
+      file: args.file,
+      timestampLabel: parsed.timestampLabel,
+      speaker: parsed.speaker ?? ""
+    };
+    await args.emitLifecycle("speech_started", { metadata });
     const results = await connection.ingestTranscript(parsed.text, {
       isFinal: true,
       speaker: parsed.speaker,
@@ -174,6 +289,7 @@ async function ingestFileAppend(
       file: args.file,
       results: results as never
     });
+    await args.emitLifecycle("utterance_end", { metadata });
   }
 }
 
