@@ -64,12 +64,12 @@ import {
   MappedActionTool,
   TextCue,
   Triggers,
-} from "./packages/core/src/index.js";
+} from "@cue/core";
 import {
   customVLMProvider,
   deepgramTranscriptionProvider
-} from "./packages/server/src/index.js";
-import type { CueServerConfig } from "./packages/server/src/index.js";
+} from "@cue/server";
+import type { CueServerConfig } from "@cue/server";
 
 const llmProvider = new CerebrasLLMProvider({
   apiKey: process.env.CEREBRAS_API_KEY,
@@ -138,7 +138,7 @@ Swap Deepgram for local VoxTerm transcription:
 ```ts
 import {
   voxtermTranscriptionProvider
-} from "./packages/server/src/index.js";
+} from "@cue/server";
 
 export default {
   transcriptionProvider: voxtermTranscriptionProvider({
@@ -271,7 +271,7 @@ tune runtime parameters, replay transcripts, and debug traces.
 Start Cue:
 
 ```bash
-npm run playground:etherea
+pnpm run playground:etherea
 ```
 
 Smoke-test the MCP adapter in another process:
@@ -384,7 +384,7 @@ import {
   TextCue,
   Triggers,
   transcriptObservation
-} from "./packages/core/src/index.js";
+} from "@cue/core";
 
 const toolName = "presentation.wake_voice_agent";
 
@@ -461,7 +461,7 @@ Cue can also run as a standalone process. Your app sends observations over HTTP
 or WebSocket and receives tool-result actions.
 
 ```bash
-npm run server -- examples/realtime-video/server.config.ts
+pnpm run server -- examples/realtime-video/server.config.ts
 ```
 
 Send an observation:
@@ -528,7 +528,7 @@ Run the Etherea-style prompt server with the playground:
 ```bash
 cp .env.example .env
 # fill in DEEPGRAM_API_KEY and CEREBRAS_API_KEY
-npm run playground:etherea
+pnpm run playground:etherea
 ```
 
 Open:
@@ -569,7 +569,7 @@ Run it:
 ```bash
 cp .env.example .env
 # fill in DEEPGRAM_API_KEY and CEREBRAS_API_KEY
-npm run demo:but-coach
+pnpm run demo:but-coach
 ```
 
 Open:
@@ -581,7 +581,7 @@ http://localhost:8791
 Enable Deepgram speaker diarization:
 
 ```bash
-DEEPGRAM_DIARIZE=true npm run demo:but-coach
+DEEPGRAM_DIARIZE=true pnpm run demo:but-coach
 ```
 
 ## Diarization
@@ -676,7 +676,7 @@ import {
   AssemblyBlocks,
   PromptAssembler,
   renderActionBoundary
-} from "./packages/core/src/index.js";
+} from "@cue/core";
 
 const assembler = new PromptAssembler({
   system: [
@@ -709,10 +709,16 @@ full pattern breakdown.
 
 ## Install
 
+Cue is pinned to Node `24.15.0` and pnpm `10.18.3` via `.nvmrc`,
+`.node-version`, and the root `package.json` version metadata.
+
 ```bash
-npm install
-npm test
-npm run build
+nvm install
+nvm use
+npm install --global pnpm@10.18.3
+pnpm install
+pnpm test
+pnpm run build
 ```
 
 ## Project Shape
@@ -741,6 +747,6 @@ real implementation is the TypeScript runtime.
 ## Verification
 
 ```bash
-npm test
-npm run build
+pnpm test
+pnpm run build
 ```

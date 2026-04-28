@@ -1,4 +1,4 @@
-import { renderActionBoundary } from "../../packages/core/src/index.js";
+import { renderActionBoundary } from "@cue/core";
 
 export const ETHEREA_PROMPT_VERSION = "v12_simple";
 

@@ -16,11 +16,11 @@ import {
   WordCountCue,
   buildTranscriptAttentionWindow,
   renderTranscriptAttention
-} from "../../packages/core/src/index.js";
+} from "@cue/core";
 import {
   deepgramTranscriptionProvider,
   type CueServerConfig
-} from "../../packages/server/src/index.js";
+} from "@cue/server";
 import {
   ETHEREA_DEFAULT_PROMPT,
   ETHEREA_PROMPT_VERSION,

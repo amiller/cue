@@ -5,8 +5,8 @@ import {
   LLMProvider,
   Triggers,
   WordCountCue
-} from "../../packages/core/src/index.js";
-import type { CueServerConfig } from "../../packages/server/src/index.js";
+} from "@cue/core";
+import type { CueServerConfig } from "@cue/server";
 
 const TOOL_NAME = "room.display_conversation_brief";
 

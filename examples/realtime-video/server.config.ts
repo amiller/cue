@@ -9,11 +9,11 @@ import {
   LLMProvider,
   Triggers,
   WordCountCue
-} from "../../packages/core/src/index.js";
+} from "@cue/core";
 import {
   deepgramTranscriptionProvider,
   type CueServerConfig
-} from "../../packages/server/src/index.js";
+} from "@cue/server";
 
 const TOOL_NAME = "video.update_realtime_prompt";
 const idleTimeoutSeconds = Number(process.env.CUE_TRANSCRIPTION_IDLE_SECONDS ?? 60);
