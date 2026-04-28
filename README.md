@@ -271,7 +271,7 @@ tune runtime parameters, replay transcripts, and debug traces.
 Start Cue:
 
 ```bash
-corepack pnpm run playground:etherea
+pnpm run playground:etherea
 ```
 
 Smoke-test the MCP adapter in another process:
@@ -461,7 +461,7 @@ Cue can also run as a standalone process. Your app sends observations over HTTP
 or WebSocket and receives tool-result actions.
 
 ```bash
-corepack pnpm run server -- examples/realtime-video/server.config.ts
+pnpm run server -- examples/realtime-video/server.config.ts
 ```
 
 Send an observation:
@@ -528,7 +528,7 @@ Run the Etherea-style prompt server with the playground:
 ```bash
 cp .env.example .env
 # fill in DEEPGRAM_API_KEY and CEREBRAS_API_KEY
-corepack pnpm run playground:etherea
+pnpm run playground:etherea
 ```
 
 Open:
@@ -569,7 +569,7 @@ Run it:
 ```bash
 cp .env.example .env
 # fill in DEEPGRAM_API_KEY and CEREBRAS_API_KEY
-corepack pnpm run demo:but-coach
+pnpm run demo:but-coach
 ```
 
 Open:
@@ -581,7 +581,7 @@ http://localhost:8791
 Enable Deepgram speaker diarization:
 
 ```bash
-DEEPGRAM_DIARIZE=true corepack pnpm run demo:but-coach
+DEEPGRAM_DIARIZE=true pnpm run demo:but-coach
 ```
 
 ## Diarization
@@ -709,10 +709,16 @@ full pattern breakdown.
 
 ## Install
 
+Cue is pinned to Node `24.15.0` and pnpm `10.18.3` via `.nvmrc`,
+`.node-version`, and the root `package.json` version metadata.
+
 ```bash
-corepack pnpm install
-corepack pnpm test
-corepack pnpm run build
+nvm install
+nvm use
+npm install --global pnpm@10.18.3
+pnpm install
+pnpm test
+pnpm run build
 ```
 
 ## Project Shape
@@ -741,6 +747,6 @@ real implementation is the TypeScript runtime.
 ## Verification
 
 ```bash
-corepack pnpm test
-corepack pnpm run build
+pnpm test
+pnpm run build
 ```
