@@ -8,8 +8,8 @@ import {
   ToolEligibility,
   ToolResult,
   ToolSpec
-} from "./protocol.js";
-import { ConversationState } from "./state.js";
+} from "../../shared/types/cue-protocol.types.js";
+import { ConversationState } from "../state/conversation-state.js";
 
 export interface ToolContext {
   sessionId: string;

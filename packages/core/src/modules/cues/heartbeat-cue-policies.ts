@@ -1,5 +1,5 @@
-import { ConversationState } from "./state.js";
-import { Heartbeat, JsonObject, Observation } from "./protocol.js";
+import { ConversationState } from "../state/conversation-state.js";
+import { Heartbeat, JsonObject, Observation } from "../../shared/types/cue-protocol.types.js";
 
 export interface CuePolicy {
   name: string;

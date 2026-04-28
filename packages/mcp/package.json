@@ -10,7 +10,7 @@
     "build": "tsc -b tsconfig.json"
   },
   "bin": {
-    "cue-mcp": "./dist/cli.js"
+    "cue-mcp": "./dist/application/cue-mcp.cli.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

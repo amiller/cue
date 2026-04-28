@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { opendir, readFile, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { join, resolve } from "node:path";
-import type { TranscriptionConnection } from "../index.js";
+import type { TranscriptionConnection } from "../../../application/cue-server.js";
 import {
   JsonObject,
   TranscriptionStreamEvent,

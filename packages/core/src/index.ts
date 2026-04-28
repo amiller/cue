@@ -1,17 +1,17 @@
-export * from "./protocol.js";
-export * from "./observations.js";
-export * from "./decisions.js";
-export * from "./state.js";
-export * from "./memory.js";
-export * from "./attention.js";
-export * from "./assembly.js";
-export * from "./prompting.js";
-export * from "./heartbeats.js";
-export * from "./hooks.js";
-export * from "./triggers.js";
-export * from "./tools.js";
-export * from "./harness.js";
-export * from "./cerebras.js";
+export * from "./shared/types/cue-protocol.types.js";
+export * from "./modules/observations/observation-factories.js";
+export * from "./modules/decisions/decision-history.js";
+export * from "./modules/state/conversation-state.js";
+export * from "./modules/memory/weighted-memory.js";
+export * from "./modules/attention/transcript-attention-window.js";
+export * from "./modules/prompting/prompt-assembler.js";
+export * from "./modules/prompting/action-boundary-prompt.js";
+export * from "./modules/cues/heartbeat-cue-policies.js";
+export * from "./modules/cues/text-and-speaker-cue-policies.js";
+export * from "./modules/triggers/program-triggers.js";
+export * from "./modules/tools/tool-registry.js";
+export * from "./application/cue-harness.js";
+export * from "./infrastructure/llm-providers/cerebras-llm-provider.js";
 
 export {
   IdleCue,
@@ -24,7 +24,7 @@ export {
   SilenceHeartbeat as SilenceCue,
   TimeHeartbeat as TimeCue,
   WordCountHeartbeat as WordCountCue
-} from "./heartbeats.js";
+} from "./modules/cues/heartbeat-cue-policies.js";
 
 export {
   KeywordHook as KeywordCue,
@@ -32,4 +32,4 @@ export {
   SpeakerTurnHook as SpeakerTurnCue,
   SpeakerWordHook as SpeakerWordCue,
   WordHook as WordCue
-} from "./hooks.js";
+} from "./modules/cues/text-and-speaker-cue-policies.js";

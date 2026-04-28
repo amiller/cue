@@ -6,7 +6,7 @@ import {
   ToolCall,
   ToolResult,
   ToolSpec
-} from "./protocol.js";
+} from "../../shared/types/cue-protocol.types.js";
 
 export interface DecisionSnapshot {
   kind?: "cue" | "observation";

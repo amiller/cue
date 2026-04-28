@@ -1,6 +1,6 @@
-import { ConversationState } from "./state.js";
-import { Heartbeat, JsonObject, JsonValue, Observation, SpeakerTurn } from "./protocol.js";
-import { CuePolicy } from "./heartbeats.js";
+import { ConversationState } from "../state/conversation-state.js";
+import { Heartbeat, JsonObject, JsonValue, Observation, SpeakerTurn } from "../../shared/types/cue-protocol.types.js";
+import { CuePolicy } from "./heartbeat-cue-policies.js";
 
 export interface HookPolicy extends CuePolicy {
   maybeTrigger(observation: Observation, state: ConversationState): Heartbeat | undefined;

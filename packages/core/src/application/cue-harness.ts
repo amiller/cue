@@ -13,12 +13,12 @@ import {
   normalizeObservation,
   normalizeSemanticEvent,
   normalizeToolCall
-} from "./protocol.js";
-import { ConversationState } from "./state.js";
-import { CuePolicy, HeartbeatPolicy } from "./heartbeats.js";
-import { HookPolicy } from "./hooks.js";
-import { Tool, ToolContext, ToolRegistry, defaultTools } from "./tools.js";
-import { Trigger, TriggerPhase, hasObservationTrigger, triggersMatch } from "./triggers.js";
+} from "../shared/types/cue-protocol.types.js";
+import { ConversationState } from "../modules/state/conversation-state.js";
+import { CuePolicy, HeartbeatPolicy } from "../modules/cues/heartbeat-cue-policies.js";
+import { HookPolicy } from "../modules/cues/text-and-speaker-cue-policies.js";
+import { Tool, ToolContext, ToolRegistry, defaultTools } from "../modules/tools/tool-registry.js";
+import { Trigger, TriggerPhase, hasObservationTrigger, triggersMatch } from "../modules/triggers/program-triggers.js";
 
 export interface LLMProvider {
   infer(args: {

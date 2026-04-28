@@ -11,9 +11,9 @@
   "description": "An MCP-friendly realtime cue harness for multimodal streams and model-selected tools.",
   "scripts": {
     "build": "pnpm -r run build && tsc -p tsconfig.json",
-    "test": "pnpm build && node --import tsx --test tests/*.test.ts",
-    "server": "pnpm --filter @cue/server run build && tsx packages/server/src/cli.ts",
-    "mcp": "pnpm --filter @cue/mcp run build && tsx packages/mcp/src/cli.ts",
+    "test": "pnpm build && find packages -name '*.test.ts' -print0 | xargs -0 node --import tsx --test",
+    "server": "pnpm --filter @cue/server run build && tsx packages/server/src/application/cue-server.cli.ts",
+    "mcp": "pnpm --filter @cue/mcp run build && tsx packages/mcp/src/application/cue-mcp.cli.ts",
     "mcp:etherea": "CUE_SERVER_URL=http://localhost:8792 pnpm run mcp",
     "demo:but-coach": "pnpm run server -- examples/but-coach/server.config.ts",
     "playground:etherea": "pnpm run server -- examples/etherea-prompt/server.config.ts"

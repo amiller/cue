@@ -3,7 +3,7 @@ import {
   Observation,
   TranscriptWord,
   normalizeObservation
-} from "./protocol.js";
+} from "../../shared/types/cue-protocol.types.js";
 
 export type TranscriptionStreamEvent =
   | "stream_opened"

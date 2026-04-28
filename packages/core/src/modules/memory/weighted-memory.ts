@@ -1,4 +1,4 @@
-import { JsonObject, JsonValue, newId, now as currentTime } from "./protocol.js";
+import { JsonObject, JsonValue, newId, now as currentTime } from "../../shared/types/cue-protocol.types.js";
 
 export interface MemoryRecord<T = JsonValue> {
   id: string;

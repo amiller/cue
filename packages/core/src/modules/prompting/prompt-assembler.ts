@@ -1,13 +1,13 @@
-import { Heartbeat, JsonObject, JsonValue, Observation, ToolSpec } from "./protocol.js";
-import { ConversationState } from "./state.js";
+import { Heartbeat, JsonObject, JsonValue, Observation, ToolSpec } from "../../shared/types/cue-protocol.types.js";
+import { ConversationState } from "../state/conversation-state.js";
 import {
   RenderTranscriptAttentionOptions,
   TranscriptAttentionOptions,
   buildTranscriptAttentionWindow,
   renderTranscriptAttention
-} from "./attention.js";
-import { DecisionHistoryItem, DecisionHistoryReadOptions, renderDecisionItem } from "./decisions.js";
-import { MemoryMap, WeightedMemory, WeightedMemoryEntry, WeightedMemoryReadOptions } from "./memory.js";
+} from "../attention/transcript-attention-window.js";
+import { DecisionHistoryItem, DecisionHistoryReadOptions, renderDecisionItem } from "../decisions/decision-history.js";
+import { MemoryMap, WeightedMemory, WeightedMemoryEntry, WeightedMemoryReadOptions } from "../memory/weighted-memory.js";
 
 export interface AssemblyContext {
   sessionId?: string;

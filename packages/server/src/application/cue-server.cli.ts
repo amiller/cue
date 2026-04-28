@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { loadConfig, startServer } from "./index.js";
+import { loadConfig, startServer } from "../index.js";
 
 loadEnvFile(".env");
 
-const configPath = process.argv[2] ?? "cue.config.ts";
+const configPath = firstCliValue(process.argv.slice(2)) ?? "cue.config.ts";
 const config = await loadConfig(configPath);
 const server = await startServer(config);
 
@@ -48,4 +48,9 @@ function parseEnvValue(value: string): string {
     return trimmed.slice(1, -1);
   }
   return trimmed;
+}
+
+function firstCliValue(args: string[]): string | undefined {
+  const values = args.filter((arg) => arg !== "--");
+  return values[0];
 }

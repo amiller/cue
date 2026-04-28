@@ -1,5 +1,5 @@
-import { now as currentTime, TranscriptSegment } from "./protocol.js";
-import { ConversationState } from "./state.js";
+import { now as currentTime, TranscriptSegment } from "../../shared/types/cue-protocol.types.js";
+import { ConversationState } from "../state/conversation-state.js";
 
 export interface AttentionSegment extends TranscriptSegment {
   ageSeconds: number;

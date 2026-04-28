@@ -3,8 +3,8 @@ import {
   JsonValue,
   ModelOutput,
   ToolSpec
-} from "./protocol.js";
-import type { LLMProvider } from "./harness.js";
+} from "../../shared/types/cue-protocol.types.js";
+import type { LLMProvider } from "../../application/cue-harness.js";
 
 type CerebrasInferArgs = Parameters<LLMProvider["infer"]>[0];
 type DynamicOption<T> = T | ((args: CerebrasInferArgs) => T);

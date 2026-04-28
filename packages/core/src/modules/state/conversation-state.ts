@@ -9,12 +9,12 @@ import {
   ToolResult,
   TranscriptSegment,
   TranscriptWord
-} from "./protocol.js";
+} from "../../shared/types/cue-protocol.types.js";
 import {
   DecisionHistory,
   DecisionHistoryOptions,
   DecisionRecordContext
-} from "./decisions.js";
+} from "../decisions/decision-history.js";
 
 export class ConversationState {
   readonly maxTranscriptChars: number;
