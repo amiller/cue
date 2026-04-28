@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.18.3",
+  "packageManager": "pnpm@10.33.2",
   "engines": {
     "node": "24.15.0",
     "pnpm": "10.33.2"
@@ -12,7 +12,7 @@
   "scripts": {
     "build": "pnpm -r run build && tsc -p tsconfig.json",
     "test": "pnpm build && node --import tsx --test tests/*.test.ts",
-    "server": "pnpm --filter @cue/core run build && pnpm --filter @cue/server run build && tsx packages/server/src/cli.ts",
+    "server": "pnpm --filter @cue/server run build && tsx packages/server/src/cli.ts",
     "mcp": "pnpm --filter @cue/mcp run build && tsx packages/mcp/src/cli.ts",
     "mcp:etherea": "CUE_SERVER_URL=http://localhost:8792 pnpm run mcp",
     "demo:but-coach": "pnpm run server -- examples/but-coach/server.config.ts",
