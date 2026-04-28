@@ -26,7 +26,7 @@ import {
   renderTranscriptAttention,
   transcriptionStreamObservation,
   transcriptObservation
-} from "../packages/core/src/index.js";
+} from "@cue/core";
 
 test("CueHarness exposes observe.pass by default", async () => {
   const model: LLMProvider = {

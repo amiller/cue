@@ -41,7 +41,7 @@ import {
   transcriptObservation,
   transcriptionStreamObservation,
   visionDescriptionObservation
-} from "../../core/src/index.js";
+} from "@cue/core";
 
 export interface ActionContext {
   sessionId: string;

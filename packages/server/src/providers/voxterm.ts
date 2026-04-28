@@ -8,7 +8,7 @@ import {
   TranscriptionStreamEvent,
   now,
   transcriptionStreamObservation
-} from "../../../core/src/index.js";
+} from "@cue/core";
 
 export interface VoxTermTranscriptionConfig {
   liveDir?: string;

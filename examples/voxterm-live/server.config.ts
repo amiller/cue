@@ -4,11 +4,11 @@ import {
   ManualCue,
   MappedActionTool,
   Triggers
-} from "../../packages/core/src/index.js";
+} from "@cue/core";
 import {
   voxtermTranscriptionProvider
-} from "../../packages/server/src/index.js";
-import type { CueServerConfig } from "../../packages/server/src/index.js";
+} from "@cue/server";
+import type { CueServerConfig } from "@cue/server";
 
 const TOOL_NAME = "voxterm.forward_latest_transcript";
 const idleTimeoutSeconds = Number(process.env.CUE_TRANSCRIPTION_IDLE_SECONDS ?? 60);

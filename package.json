@@ -3,26 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.18.3",
   "description": "An MCP-friendly realtime cue harness for multimodal streams and model-selected tools.",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "test": "node --import tsx --test tests/*.test.ts",
-    "server": "tsx packages/server/src/cli.ts",
-    "mcp": "tsx packages/mcp/src/cli.ts",
-    "mcp:etherea": "CUE_SERVER_URL=http://localhost:8792 tsx packages/mcp/src/cli.ts",
-    "demo:but-coach": "tsx packages/server/src/cli.ts examples/but-coach/server.config.ts",
-    "playground:etherea": "tsx packages/server/src/cli.ts examples/etherea-prompt/server.config.ts"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "ajv": "^8.17.1",
-    "ws": "^8.18.0",
-    "zod": "^4.3.6"
+    "build": "corepack pnpm -r run build && tsc -p tsconfig.json",
+    "test": "corepack pnpm build && node --import tsx --test tests/*.test.ts",
+    "server": "corepack pnpm --filter @cue/core run build && corepack pnpm --filter @cue/server run build && tsx packages/server/src/cli.ts",
+    "mcp": "corepack pnpm --filter @cue/mcp run build && tsx packages/mcp/src/cli.ts",
+    "mcp:etherea": "CUE_SERVER_URL=http://localhost:8792 corepack pnpm run mcp",
+    "demo:but-coach": "corepack pnpm run server -- examples/but-coach/server.config.ts",
+    "playground:etherea": "corepack pnpm run server -- examples/etherea-prompt/server.config.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/ws": "^8.5.13",
     "tsx": "^4.19.2",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "ws": "^8.18.0"
   }
 }

@@ -11,14 +11,14 @@ import {
   CueHarness,
   Triggers,
   transcriptObservation
-} from "../packages/core/src/index.js";
+} from "@cue/core";
 import {
   customTranscriptionProvider,
   customVLMProvider,
   deepgramTranscriptionProvider,
   startServer,
   voxtermTranscriptionProvider
-} from "../packages/server/src/index.js";
+} from "@cue/server";
 
 test("server accepts observations over HTTP and returns harness results", async () => {
   const llmProvider: LLMProvider = {
