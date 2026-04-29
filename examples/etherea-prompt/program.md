@@ -95,17 +95,30 @@ Use `--require-effects` when the run should fail if rendered frames or Moondream
 The Etherea server can also ingest live frame feedback through Cue's VLM websocket. Enable it with:
 
 ```sh
-CUE_VLM_PROVIDER=moondream MOONDREAM_API_KEY=... pnpm etherea:server
+CUE_VLM_PROVIDER=moondream MOONDREAM_API_KEY=... pnpm playground:etherea
 ```
 
-Then connect a frame sender to `/sessions/<session-id>/vlm` and send JSON frames:
+Then connect a frame provider bridge to `/sessions/<session-id>/vlm`. Scope is the first frame provider:
+
+```sh
+pnpm etherea:video-feedback -- --session=demo --source=scope --fps=1
+```
+
+The provider-neutral bridge sends JSON frames shaped like:
 
 ```json
 {
   "imageUrl": "data:image/jpeg;base64,...",
   "timestamp": 12.4,
-  "frameId": "frame-001"
+  "frameId": "frame-001",
+  "metadata": {
+    "frameProvider": {
+      "provider": "scope",
+      "name": "scope",
+      "streamId": "rtmp://..."
+    }
+  }
 }
 ```
 
-The provider calls Moondream's `/query` endpoint, emits a `moondream.result` websocket message, and ingests the answer as a `vision.description` observation for the harness.
+The frame provider only captures video frames. Cue's Moondream VLM provider calls Moondream's `/query` endpoint, emits a `moondream.result` websocket message, and ingests the answer as a `vision.description` observation for the harness.
