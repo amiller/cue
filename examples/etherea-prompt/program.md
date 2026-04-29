@@ -122,3 +122,35 @@ The provider-neutral bridge sends JSON frames shaped like:
 ```
 
 The frame provider only captures video frames. Cue's Moondream VLM provider calls Moondream's `/query` endpoint, emits a `moondream.result` websocket message, and ingests the answer as a `vision.description` observation for the harness.
+
+Moondream can also run probe questions that emit `signal.value` observations, matching the transcript model where observations can wake cues. Configure probes with `CUE_MOONDREAM_PROBES_JSON`:
+
+```sh
+CUE_MOONDREAM_PROBES_JSON='[
+  {
+    "id": "dog_present",
+    "signalName": "vision.dog_present",
+    "cadenceSeconds": 1,
+    "question": "Is there a dog visible? Return JSON with present:boolean and confidence:number."
+  }
+]'
+```
+
+Then add a signal cue for the session:
+
+```json
+{
+  "cues": [
+    { "type": "punctuation" },
+    { "type": "word_count", "threshold": 24 },
+    {
+      "type": "signal_threshold",
+      "signalName": "vision.dog_present",
+      "threshold": 0.7,
+      "mode": "rising_edge"
+    }
+  ]
+}
+```
+
+Set `CUE_MOONDREAM_DESCRIBE_FRAMES=false` when the session should run probe questions without also asking for a general frame description on every sampled frame.

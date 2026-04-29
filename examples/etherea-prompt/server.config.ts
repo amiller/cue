@@ -21,6 +21,7 @@ import {
 import {
   deepgramTranscriptionProvider,
   moondreamVLMProvider,
+  type MoondreamVisionProbe,
   type CueServerConfig
 } from "@cue/server";
 import {
@@ -315,6 +316,7 @@ export default {
               "speaker_word",
               "speaker_changed",
               "speaker_turn",
+              "signal_threshold",
               "punctuation",
               "word_count",
               "interval",
@@ -332,7 +334,8 @@ export default {
               "keyword",
               "speaker_changed",
               "speaker_turn",
-              "speaker_word"
+              "speaker_word",
+              "signal_threshold"
             )
           ]
         }
@@ -397,12 +400,40 @@ function createEthereaVLMProvider() {
     apiKey: process.env.MOONDREAM_API_KEY,
     baseUrl: process.env.CUE_MOONDREAM_BASE_URL,
     model: process.env.CUE_MOONDREAM_MODEL,
+    probes: ethereaMoondreamVisionProbes(),
+    describeFrames: process.env.CUE_MOONDREAM_DESCRIBE_FRAMES !== "false",
     question:
       process.env.CUE_MOONDREAM_VLM_QUESTION ??
       [
         "Describe the current generated video frame in one concise sentence.",
         "Focus on visible subjects, setting, motion, lighting, composition, and any readable text risks."
       ].join(" ")
+  });
+}
+
+function ethereaMoondreamVisionProbes(): MoondreamVisionProbe[] | undefined {
+  const raw = process.env.CUE_MOONDREAM_PROBES_JSON;
+  if (!raw) return undefined;
+  const parsed = JSON.parse(raw) as unknown;
+  if (!Array.isArray(parsed)) {
+    throw new Error("CUE_MOONDREAM_PROBES_JSON must be a JSON array.");
+  }
+  return parsed.map((item, index) => {
+    if (!isRecord(item)) {
+      throw new Error(`CUE_MOONDREAM_PROBES_JSON[${index}] must be an object.`);
+    }
+    const id = stringFrom(item.id);
+    const question = stringFrom(item.question);
+    if (!id || !question) {
+      throw new Error(`CUE_MOONDREAM_PROBES_JSON[${index}] requires id and question.`);
+    }
+    return {
+      id,
+      question,
+      signalName: stringFrom(item.signalName),
+      cadenceSeconds: numberFrom(item.cadenceSeconds),
+      source: stringFrom(item.source)
+    };
   });
 }
 
@@ -463,6 +494,14 @@ function patchProfile(sessionId: string, rawPatch: unknown): EthereaRuntimeProfi
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function stringFrom(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function numberFrom(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function setNumber<K extends keyof EthereaRuntimeProfile>(

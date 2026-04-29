@@ -279,6 +279,7 @@ export class SignalThresholdHeartbeat implements HeartbeatPolicy {
     private readonly options: {
       direction?: "above" | "below";
       cooldownSeconds?: number;
+      mode?: "level" | "rising_edge";
     } = {}
   ) {}
 
@@ -294,6 +295,11 @@ export class SignalThresholdHeartbeat implements HeartbeatPolicy {
 
     const direction = this.options.direction ?? "above";
     const crossed = direction === "above" ? value >= this.threshold : value <= this.threshold;
+    if (this.options.mode === "rising_edge") {
+      const wasCrossed = this.lastValueCrossed === true;
+      this.lastValueCrossed = crossed;
+      if (!crossed || wasCrossed) return undefined;
+    }
     if (!crossed) return undefined;
 
     this.lastFire = observation.timestamp;
@@ -307,6 +313,8 @@ export class SignalThresholdHeartbeat implements HeartbeatPolicy {
   maybeCue(observation: Observation, state: ConversationState): Heartbeat | undefined {
     return this.maybeFire(observation, state);
   }
+
+  private lastValueCrossed?: boolean;
 }
 
 export class ManualHeartbeat implements HeartbeatPolicy {

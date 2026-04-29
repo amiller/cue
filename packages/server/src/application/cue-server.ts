@@ -1224,6 +1224,7 @@ function cueTypeCatalog(): JsonObject {
         signalName: "audio.energy",
         threshold: 0.8,
         direction: "above",
+        mode: "rising_edge",
         cooldownSeconds: 10
       }
     },
@@ -1390,7 +1391,8 @@ function buildHeartbeatPolicy(config: Record<string, unknown> | undefined): Hear
         numberValue(config.threshold) ?? 1,
         {
           direction: config.direction === "below" ? "below" : "above",
-          cooldownSeconds: nonNegativeNumber(config.cooldownSeconds)
+          cooldownSeconds: nonNegativeNumber(config.cooldownSeconds),
+          mode: config.mode === "rising_edge" ? "rising_edge" : "level"
         }
       );
     case "manual":

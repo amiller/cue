@@ -9,6 +9,7 @@ import {
   CueHarness,
   ManualHeartbeat,
   MappedActionTool,
+  SignalThresholdCue,
   Triggers,
   transcriptObservation
 } from "@cue/core";
@@ -627,6 +628,131 @@ test("server accepts a Moondream vlmProvider", async () => {
     assert.equal(requests[0]?.body.model, "moondream3-preview");
     assert.equal(requests[0]?.body.image_url, "data:image/jpeg;base64,abcd");
     assert.equal(requests[0]?.body.question, "Describe this frame.");
+    ws.close();
+  } finally {
+    ws?.close();
+    globalThis.fetch = originalFetch;
+    await server.close();
+  }
+});
+
+test("Moondream vlmProvider emits probe signals that can fire cues", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; body: any }> = [];
+  const responses = [
+    {
+      request_id: "description-1",
+      answer: "A dog is sitting on a couch."
+    },
+    {
+      request_id: "probe-1",
+      answer: JSON.stringify({ present: true, confidence: 0.92 })
+    }
+  ];
+  globalThis.fetch = (async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1]
+  ) => {
+    requests.push({
+      url: String(input),
+      body: JSON.parse(String(init?.body ?? "{}"))
+    });
+    const body = responses.shift() ?? { request_id: "extra", answer: "{}" };
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" }
+    });
+  }) as typeof fetch;
+
+  const llmProvider: LLMProvider = {
+    infer({ state }) {
+      return [
+        {
+          tool: "test.capture_vision_signal",
+          arguments: { dog: state.signals["vision.dog_present"] ?? null }
+        }
+      ];
+    }
+  };
+  const server = await startServer({
+    port: 0,
+    vlmProvider: moondreamVLMProvider({
+      apiKey: "test-key",
+      baseUrl: "https://moondream.test/v1",
+      model: "moondream3-preview",
+      probes: [
+        {
+          id: "dog_present",
+          signalName: "vision.dog_present",
+          question:
+            "Is there a dog visible? Return JSON with present:boolean and confidence:number."
+        }
+      ]
+    }),
+    createHarness({ sessionId }) {
+      return new CueHarness({
+        sessionId,
+        cues: [new SignalThresholdCue("vision.dog_present", 0.7, { mode: "rising_edge" })],
+        programs: [
+          {
+            name: "capture-vision-signal",
+            llmProvider,
+            allowedTools: ["test.capture_vision_signal"],
+            triggers: [Triggers.onCue("signal_threshold")]
+          }
+        ],
+        tools: [
+          new MappedActionTool({
+            name: "test.capture_vision_signal",
+            description: "Capture latest vision signal.",
+            mapper: (call) => [{ type: "test.vision_signal", payload: call.arguments }]
+          })
+        ]
+      });
+    }
+  });
+
+  let ws: WebSocket | undefined;
+  try {
+    ws = new WebSocket(`${server.url().replace("http", "ws")}/sessions/demo/vlm`);
+    const ready = waitForMessage(ws, (candidate: { type: string }) => candidate.type === "vlm.ready");
+    await waitForOpen(ws);
+    await ready;
+    ws.send(
+      JSON.stringify({
+        imageUrl: "data:image/jpeg;base64,abcd",
+        timestamp: 1,
+        frameId: "frame-1"
+      })
+    );
+    const message = await waitForMessage<{
+      type: string;
+      probes?: Array<{
+        id: string;
+        signalName: string;
+        value: number;
+        requestId?: string;
+        results?: Array<{ toolResults: Array<{ actions: Array<{ type: string; payload: any }> }> }>;
+      }>;
+    }>(ws, (candidate) => candidate.type === "moondream.result");
+
+    assert.equal(message.probes?.[0]?.id, "dog_present");
+    assert.equal(message.probes?.[0]?.signalName, "vision.dog_present");
+    assert.equal(message.probes?.[0]?.value, 0.92);
+    assert.equal(message.probes?.[0]?.requestId, "probe-1");
+    assert.equal(
+      message.probes?.[0]?.results?.[0]?.toolResults[0]?.actions[0]?.type,
+      "test.vision_signal"
+    );
+    assert.equal(
+      message.probes?.[0]?.results?.[0]?.toolResults[0]?.actions[0]?.payload.dog,
+      0.92
+    );
+    assert.equal(requests[0]?.body.question, "Describe the visible scene in one concise sentence for a realtime visual prompt controller.");
+    assert.equal(
+      requests[1]?.body.question,
+      "Is there a dog visible? Return JSON with present:boolean and confidence:number."
+    );
     ws.close();
   } finally {
     ws?.close();

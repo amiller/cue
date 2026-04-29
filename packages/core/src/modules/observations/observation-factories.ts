@@ -129,11 +129,12 @@ export function signalObservation(
   options: {
     source?: string;
     timestamp?: number;
+    metadata?: JsonObject;
   } = {}
 ): Observation {
   return normalizeObservation({
     type: "signal.value",
-    payload: { name, value },
+    payload: { name, value, ...(options.metadata ? options.metadata : {}) },
     source: options.source ?? "signal",
     timestamp: options.timestamp
   });
