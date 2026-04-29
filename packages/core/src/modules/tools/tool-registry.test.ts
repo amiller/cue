@@ -72,3 +72,40 @@ test("ToolRegistry enforces eligibility and JSON schema", async () => {
     []
   );
 });
+
+test("MappedActionTool supports custom eligibility predicates", async () => {
+  const tool = new MappedActionTool({
+    name: "video.update_realtime_prompt",
+    description: "Update the live video prompt.",
+    eligibility: (context) =>
+      context.state.wordCount() >= 3
+        ? { eligible: true }
+        : { eligible: false, reason: "waiting for more transcript" },
+    mapper: (call) => [{ type: "video.update_prompt", payload: call.arguments }]
+  });
+  const registry = new ToolRegistry([tool]);
+  const state = new ConversationState();
+  const observation = transcriptObservation("too short", { timestamp: 10 });
+  state.appendObservation(observation);
+  const context = {
+    sessionId: "test",
+    state,
+    heartbeat: {
+      name: "manual",
+      reason: "test",
+      timestamp: 10,
+      observation
+    },
+    observation,
+    programName: "demo",
+    lastCalledAt: new Map<string, number>()
+  };
+
+  assert.deepEqual(registry.eligibleSpecs(context), []);
+
+  state.appendObservation(transcriptObservation("now long enough", { timestamp: 11 }));
+  assert.deepEqual(
+    registry.eligibleSpecs(context).map((spec) => spec.name),
+    ["video.update_realtime_prompt"]
+  );
+});

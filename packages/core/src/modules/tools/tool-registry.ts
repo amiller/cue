@@ -34,6 +34,8 @@ export type ActionMapper = (
   context: ToolContext
 ) => Action[] | Promise<Action[]>;
 
+export type ToolEligibilityPredicate = (context: ToolContext) => ToolEligibility;
+
 type AjvInstance = {
   compile(schema: unknown): ValidateFunction;
   errorsText(errors?: ValidateFunction["errors"]): string;
@@ -134,16 +136,25 @@ export class PassTool extends BaseTool {
 
 export class MappedActionTool extends BaseTool {
   private readonly mapper: ActionMapper;
+  private readonly customEligibility?: ToolEligibilityPredicate;
 
   constructor(options: {
     name: string;
     description: string;
     inputSchema?: JsonObject;
     cooldownSeconds?: number;
+    eligibility?: ToolEligibilityPredicate;
     mapper: ActionMapper;
   }) {
     super(options);
     this.mapper = options.mapper;
+    this.customEligibility = options.eligibility;
+  }
+
+  override eligible(context: ToolContext): ToolEligibility {
+    const baseEligibility = super.eligible(context);
+    if (!baseEligibility.eligible) return baseEligibility;
+    return this.customEligibility?.(context) ?? baseEligibility;
   }
 
   override async handleCall(call: ToolCall, context: ToolContext): Promise<ToolResult> {
