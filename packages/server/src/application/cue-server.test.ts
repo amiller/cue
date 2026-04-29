@@ -18,6 +18,7 @@ import {
   deepgramTranscriptionProvider,
   startServer
 } from "./cue-server.js";
+import { moondreamVLMProvider } from "../infrastructure/vlm/moondream/moondream-vlm-provider.js";
 
 test("server accepts observations over HTTP and returns harness results", async () => {
   const llmProvider: LLMProvider = {
@@ -522,6 +523,114 @@ test("server accepts a custom vlmProvider", async () => {
     assert.equal(message.results?.[0]?.toolResults[0]?.actions[0]?.type, "test.vlm");
     ws.close();
   } finally {
+    await server.close();
+  }
+});
+
+test("server accepts a Moondream vlmProvider", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; body: any; auth?: string }> = [];
+  globalThis.fetch = (async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1]
+  ) => {
+    const url = String(input);
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    requests.push({
+      url,
+      body,
+      auth: init?.headers instanceof Headers
+        ? init.headers.get("X-Moondream-Auth") ?? undefined
+        : (init?.headers as Record<string, string> | undefined)?.["X-Moondream-Auth"]
+    });
+    return new Response(
+      JSON.stringify({
+        request_id: "request-1",
+        answer: "A presenter points at a glowing screen."
+      }),
+      {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      }
+    );
+  }) as typeof fetch;
+
+  const llmProvider: LLMProvider = {
+    infer({ state }) {
+      return [
+        {
+          tool: "test.capture_vlm",
+          arguments: { description: state.latestVisionDescription ?? "" }
+        }
+      ];
+    }
+  };
+  const server = await startServer({
+    port: 0,
+    vlmProvider: moondreamVLMProvider({
+      apiKey: "test-key",
+      baseUrl: "https://moondream.test/v1",
+      model: "moondream3-preview",
+      question: "Describe this frame."
+    }),
+    createHarness({ sessionId }) {
+      return new CueHarness({
+        sessionId,
+        cues: [new ManualHeartbeat()],
+        programs: [
+          {
+            name: "capture-vlm",
+            llmProvider,
+            allowedTools: ["test.capture_vlm"],
+            triggers: [Triggers.onCue("manual")]
+          }
+        ],
+        tools: [
+          new MappedActionTool({
+            name: "test.capture_vlm",
+            description: "Capture latest VLM description.",
+            mapper: (call) => [{ type: "test.vlm", payload: call.arguments }]
+          })
+        ]
+      });
+    }
+  });
+
+  let ws: WebSocket | undefined;
+  try {
+    ws = new WebSocket(`${server.url().replace("http", "ws")}/sessions/demo/vlm`);
+    const ready = waitForMessage(ws, (candidate: { type: string }) => candidate.type === "vlm.ready");
+    await waitForOpen(ws);
+    await ready;
+    ws.send(
+      JSON.stringify({
+        imageUrl: "data:image/jpeg;base64,abcd",
+        timestamp: 1,
+        frameId: "frame-1"
+      })
+    );
+    const message = await waitForMessage<{
+      type: string;
+      answer?: string;
+      requestId?: string;
+      results?: Array<{ toolResults: Array<{ actions: Array<{ type: string; payload: any }> }> }>;
+    }>(ws, (candidate) => candidate.type === "moondream.result");
+    assert.equal(message.answer, "A presenter points at a glowing screen.");
+    assert.equal(message.requestId, "request-1");
+    assert.equal(message.results?.[0]?.toolResults[0]?.actions[0]?.type, "test.vlm");
+    assert.equal(
+      message.results?.[0]?.toolResults[0]?.actions[0]?.payload.description,
+      "A presenter points at a glowing screen."
+    );
+    assert.equal(requests[0]?.url, "https://moondream.test/v1/query");
+    assert.equal(requests[0]?.auth, "test-key");
+    assert.equal(requests[0]?.body.model, "moondream3-preview");
+    assert.equal(requests[0]?.body.image_url, "data:image/jpeg;base64,abcd");
+    assert.equal(requests[0]?.body.question, "Describe this frame.");
+    ws.close();
+  } finally {
+    ws?.close();
+    globalThis.fetch = originalFetch;
     await server.close();
   }
 });
