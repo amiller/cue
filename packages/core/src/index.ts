@@ -10,6 +10,10 @@ export * from "./modules/cues/heartbeat-cue-policies.js";
 export * from "./modules/cues/text-and-speaker-cue-policies.js";
 export * from "./modules/triggers/program-triggers.js";
 export * from "./modules/tools/tool-registry.js";
+export * from "./modules/evaluation/observation-replay.js";
+export * from "./modules/evaluation/decision-window-evaluator.js";
+export * from "./modules/evaluation/beat-policy-evaluator.js";
+export * from "./modules/evaluation/action-quality-evaluator.js";
 export * from "./application/cue-harness.js";
 export * from "./infrastructure/llm-providers/cerebras-llm-provider.js";
 
