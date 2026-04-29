@@ -13,12 +13,14 @@ import {
   PromptAssembler,
   Triggers,
   type ToolContext,
+  type ToolEligibility,
   WordCountCue,
   buildTranscriptAttentionWindow,
   renderTranscriptAttention
 } from "@cue/core";
 import {
   deepgramTranscriptionProvider,
+  moondreamVLMProvider,
   type CueServerConfig
 } from "@cue/server";
 import {
@@ -35,6 +37,7 @@ const idleTimeoutSeconds = Number(process.env.CUE_TRANSCRIPTION_IDLE_SECONDS ?? 
 const wordCount = Number(process.env.CUE_WORD_COUNT ?? 24);
 const intervalSeconds = Number(process.env.CUE_INTERVAL_SECONDS ?? 12);
 const systemPrompt = ethereaSystemPromptForCue(TOOL_NAME);
+const ethereaVLMProvider = createEthereaVLMProvider();
 
 interface EthereaRuntimeProfile {
   temperature: number;
@@ -48,10 +51,13 @@ interface EthereaRuntimeProfile {
   includeRuntimeSignals: boolean;
   updatePolicy: string;
   driftDirective: string;
+  minimumTranscriptSegmentsBeforeFirstPrompt: number;
+  minimumTranscriptSegmentsBetweenPrompts: number;
+  allowIdleDrift: boolean;
 }
 
 const DEFAULT_PROFILE: EthereaRuntimeProfile = {
-  temperature: Number(process.env.CEREBRAS_TEMPERATURE ?? 0.7),
+  temperature: Number(process.env.CEREBRAS_TEMPERATURE ?? 0.1),
   maxCompletionTokens: Number(process.env.CUE_MAX_COMPLETION_TOKENS ?? 400),
   transcriptWindowSeconds: 75,
   transcriptMaxSegments: 8,
@@ -61,13 +67,30 @@ const DEFAULT_PROFILE: EthereaRuntimeProfile = {
   includeVisionFeedback: true,
   includeRuntimeSignals: true,
   updatePolicy:
-    "Update when recent speech contains visual intent, correction, style, reset, or drift continuation. Pass when the cue is ambient, logistical, unclear, or materially redundant with the current prompt.",
+    [
+      "Use beat-level judgment across poems, stories, and conversation.",
+      "Pass on establishing travel/context, buildup, repetition, rhetorical restatement, logistics, and line-by-line continuation.",
+      "Act only when recent speech creates a durable visual anchor: a new setting or subject that should carry several following moments, or a same-world beat refresh that materially changes the camera target.",
+      "Do not wait past the first explicit material state that completes a stable anchor from recent speech, such as locked, opened, revealed, trapped, released, free, or transformed.",
+      "Same-world refreshes should be selective: threshold objects, sensory material details, reveals, transformations, reversals, resolution shifts, or embodied visual details. Do not act on every vivid line.",
+      "After acting, pass until the transcript adds a meaningfully new beat; do not keep polishing the same anchor.",
+      "In dense abstract speech, wait longer between prompt updates unless a distinct material anchor arrives. Stories may update closer together only when a new object, place, reveal, transformation, or resolution changes the camera target.",
+      "When acting, preserve 2-4 central source anchors verbatim in the prompt text when safe. If you use a synonym or symbol, keep the original source word too. Do not rename the source's key nouns, state words, or anchor domain into only neighboring imagery.",
+      "Set reset=true for a hard cut to a new scene or fundamentally different focal world. After the first prompt, use reset=false for same-world refreshes, refinement, release, unlocks, freedom beats, recognition, or resolution."
+    ].join(" "),
   driftDirective: [
     "[DRIFT CUE]",
-    "The transcript above intentionally repeats the exact source speech that produced the previous video prompt.",
-    "Use the updated prior prompt history to continue that same intent with fresh language.",
+    "No new speech has arrived.",
+    "Call observe.pass unless runtime configuration explicitly enables autonomous drift.",
     "Do not treat the idle observation itself as new visual content."
-  ].join("\n")
+  ].join("\n"),
+  minimumTranscriptSegmentsBeforeFirstPrompt: Number(
+    process.env.CUE_MIN_SEGMENTS_BEFORE_FIRST_PROMPT ?? 1
+  ),
+  minimumTranscriptSegmentsBetweenPrompts: Number(
+    process.env.CUE_MIN_SEGMENTS_BETWEEN_PROMPTS ?? 2
+  ),
+  allowIdleDrift: process.env.CUE_ALLOW_IDLE_DRIFT === "true"
 };
 
 const profiles = new Map<string, EthereaRuntimeProfile>();
@@ -133,6 +156,22 @@ const ETHEREA_PROFILE_SCHEMA: JsonObject = {
     driftDirective: {
       type: "string",
       description: "Instruction used only on idle/drift cues."
+    },
+    minimumTranscriptSegmentsBeforeFirstPrompt: {
+      type: "integer",
+      minimum: 0,
+      maximum: 100,
+      description: "Minimum final transcript segments before the first prompt action is eligible."
+    },
+    minimumTranscriptSegmentsBetweenPrompts: {
+      type: "integer",
+      minimum: 0,
+      maximum: 100,
+      description: "Minimum final transcript segments between prompt actions."
+    },
+    allowIdleDrift: {
+      type: "boolean",
+      description: "Expose the realtime prompt tool on idle cues for autonomous drift."
     }
   }
 };
@@ -171,22 +210,25 @@ function realtimeVideoPromptTool(): MappedActionTool {
     name: TOOL_NAME,
     description: [
       "Set the next prompt for the active LongLive realtime video model.",
-      "Use this when recent speech contains a clear visual subject, correction, style change, mood, motion, reset instruction, or idle drift continuation.",
-      "Do not use this for ambient conversation, logistics, provider discussion, or unclear speech.",
+      "Use this only for a stable semantic turn that should anchor several following moments.",
+      "Do not use this merely because recent speech contains a visual noun, poetic metaphor, repetition, or small refinement.",
+      "Do not use this for idle drift unless the runtime profile explicitly enables idle drift.",
+      "Do not use this for ambient conversation, logistics, provider discussion, unclear speech, or line-by-line continuation of the same motif.",
       "The prompt must be 60-100 words of natural prose describing one continuous video scene, not keyword tags.",
-      "Set reset=true only for a hard cut, explicit reset, or fundamentally new subject. Use reset=false for continuity, refinement, color, lighting, mood, and gradual evolution."
+      "Set reset=true only for a hard cut, explicit reset, or fundamentally new subject. After the first prompt, use reset=false for continuity, refinement, unlocks, release, freedom beats, recognition, color, lighting, mood, and gradual evolution."
     ].join(" "),
     inputSchema: {
       type: "object",
       properties: {
         prompt: {
           type: "string",
-          description: "Complete LongLive video prompt, 60-100 words of natural language prose."
+          description:
+            "Complete LongLive video prompt, 60-100 words of natural language prose. The prompt text itself must preserve 2-4 central source anchors from the transcript when they carry the scene. If the source anchor is a paired phrase such as 'X of Y' or 'X from Y', keep both important terms. If you use a metaphor or synonym, keep the original source terms in the prose too. Do not leave anchors only in rationale. Do not quote transcript phrases, do not ask for language artifacts, and avoid prompt terms like words, text, letters, writing, script, inscription, readable, or legible. Do not use workaround phrases like 'not as words'; describe the positive visual form directly. Verify the prompt field itself contains the chosen anchors before calling this tool."
         },
         reset: {
           type: "boolean",
           description:
-            "True only for CUT TO: new scene. False for same-shot evolution, refinements, and drift."
+            "True for the first prompt in a session and for CUT TO: new scene. Use false for continuity, refinement, beat refreshes, and release within the current visual world."
         },
         rationale: {
           type: "string",
@@ -201,21 +243,27 @@ function realtimeVideoPromptTool(): MappedActionTool {
       required: ["prompt", "reset"]
     },
     cooldownSeconds: Number(process.env.CUE_PROMPT_COOLDOWN_SECONDS ?? 0),
-    mapper: (call, context) => [
-      {
-        type: ACTION_TYPE,
-        payload: {
-          prompt: call.arguments.prompt,
-          reset: call.arguments.reset,
-          rationale: call.arguments.rationale ?? null,
-          suggestions: normalizeSuggestions(call.arguments.suggestions),
-          source: context.cue?.name === "idle" ? "cue:drift" : "cue",
-          cue: context.cue?.name ?? null,
-          promptVersion: ETHEREA_PROMPT_VERSION,
-          sourceTranscript: sourceTranscriptForContext(context)
+    eligibility: ethereaPromptEligibility,
+    mapper: (call, context) => {
+      const sourceTranscript = sourceTranscriptForContext(context);
+      const reset = latestPromptDecision(context) ? call.arguments.reset : true;
+
+      return [
+        {
+          type: ACTION_TYPE,
+          payload: {
+            prompt: call.arguments.prompt,
+            reset,
+            rationale: call.arguments.rationale ?? null,
+            suggestions: normalizeSuggestions(call.arguments.suggestions),
+            source: context.cue?.name === "idle" ? "cue:drift" : "cue",
+            cue: context.cue?.name ?? null,
+            promptVersion: ETHEREA_PROMPT_VERSION,
+            sourceTranscript
+          }
         }
-      }
-    ]
+      ];
+    }
   });
 }
 
@@ -241,6 +289,7 @@ export default {
     idleTimeoutSeconds,
     idleRepeatSeconds: idleTimeoutSeconds
   }),
+  ...(ethereaVLMProvider ? { vlmProvider: ethereaVLMProvider } : {}),
   createHarness({ sessionId, llmProvider }) {
     profileFor(sessionId);
     return new CueHarness({
@@ -305,7 +354,10 @@ export default {
           priorPromptCount: 4,
           temperature: 0.65,
           updatePolicy:
-            "Be responsive to concrete visual nouns, but pass on repeated refinements unless they change subject, motion, lighting, or palette."
+            "Act only on stable semantic turns, then pass through repeated development of the same motif.",
+          minimumTranscriptSegmentsBeforeFirstPrompt: 7,
+          minimumTranscriptSegmentsBetweenPrompts: 4,
+          allowIdleDrift: false
         }
       }
     };
@@ -335,6 +387,25 @@ export default {
   }
 } satisfies CueServerConfig;
 
+function createEthereaVLMProvider() {
+  const provider = process.env.CUE_VLM_PROVIDER?.toLowerCase();
+  if (provider !== "moondream" && process.env.CUE_ENABLE_MOONDREAM_VLM !== "true") {
+    return undefined;
+  }
+
+  return moondreamVLMProvider({
+    apiKey: process.env.MOONDREAM_API_KEY,
+    baseUrl: process.env.CUE_MOONDREAM_BASE_URL,
+    model: process.env.CUE_MOONDREAM_MODEL,
+    question:
+      process.env.CUE_MOONDREAM_VLM_QUESTION ??
+      [
+        "Describe the current generated video frame in one concise sentence.",
+        "Focus on visible subjects, setting, motion, lighting, composition, and any readable text risks."
+      ].join(" ")
+  });
+}
+
 type PromptDecision = Extract<DecisionHistoryItem, { kind: "tool_call" }>;
 type PromptSourceContext = Pick<AssemblyContext, "sessionId" | "state" | "cue" | "observation">;
 
@@ -359,7 +430,11 @@ function profileJson(profile: EthereaRuntimeProfile): JsonObject {
     includeVisionFeedback: profile.includeVisionFeedback,
     includeRuntimeSignals: profile.includeRuntimeSignals,
     updatePolicy: profile.updatePolicy,
-    driftDirective: profile.driftDirective
+    driftDirective: profile.driftDirective,
+    minimumTranscriptSegmentsBeforeFirstPrompt:
+      profile.minimumTranscriptSegmentsBeforeFirstPrompt,
+    minimumTranscriptSegmentsBetweenPrompts: profile.minimumTranscriptSegmentsBetweenPrompts,
+    allowIdleDrift: profile.allowIdleDrift
   };
 }
 
@@ -378,6 +453,9 @@ function patchProfile(sessionId: string, rawPatch: unknown): EthereaRuntimeProfi
   setBoolean(next, patch, "includeRuntimeSignals");
   setString(next, patch, "updatePolicy", 2000);
   setString(next, patch, "driftDirective", 2000);
+  setInteger(next, patch, "minimumTranscriptSegmentsBeforeFirstPrompt", 0, 100);
+  setInteger(next, patch, "minimumTranscriptSegmentsBetweenPrompts", 0, 100);
+  setBoolean(next, patch, "allowIdleDrift");
 
   profiles.set(sessionId, next);
   return next;
@@ -486,6 +564,182 @@ function sourceTranscriptForContext(context: PromptSourceContext | ToolContext):
   }
 
   return liveTranscript(context);
+}
+
+function ethereaPromptEligibility(context: ToolContext): ToolEligibility {
+  const profile = profileFor(context.sessionId);
+  if (context.cue?.name === "idle" && !profile.allowIdleDrift) {
+    return { eligible: false, reason: "idle drift is disabled for this profile" };
+  }
+
+  const transcriptSegments = context.state.transcriptSegments;
+  if (isEarlyEstablishingTravelContext(transcriptSegments)) {
+    return {
+      eligible: false,
+      reason: "waiting for a durable visual anchor beyond establishing travel or weather context"
+    };
+  }
+
+  const latestTranscriptText = transcriptSegments.at(-1)?.text ?? "";
+  if (isRhetoricalUnderstandingCheck(latestTranscriptText)) {
+    return {
+      eligible: false,
+      reason: "rhetorical listener-understanding check is not a new visual beat"
+    };
+  }
+  if (isNarrativeRationalization(latestTranscriptText)) {
+    return {
+      eligible: false,
+      reason: "narrative rationalization is not a new visual beat"
+    };
+  }
+  if (isCessationOnlyHold(latestTranscriptText)) {
+    return {
+      eligible: false,
+      reason: "cessation-only hold should preserve the current visual beat"
+    };
+  }
+  if (isNameOrWordAudioCue(latestTranscriptText)) {
+    return {
+      eligible: false,
+      reason: "name or word audio cue is a poor direct visual prompt target"
+    };
+  }
+  if (isReplayedCompactSegment(latestTranscriptText, transcriptSegments.slice(0, -1))) {
+    return {
+      eligible: false,
+      reason: "latest transcript segment repeats an earlier compact motif"
+    };
+  }
+
+  if (isShortLineTranscript(transcriptSegments)) {
+    if (isShortFragmentWithoutVerb(latestTranscriptText)) {
+      return {
+        eligible: false,
+        reason: "latest short-line segment is a fragment without an action or state change"
+      };
+    }
+  }
+
+  const latestDecision = latestPromptDecision(context);
+  if (!latestDecision) {
+    if (transcriptSegments.length < profile.minimumTranscriptSegmentsBeforeFirstPrompt) {
+      return {
+        eligible: false,
+        reason: `waiting for ${profile.minimumTranscriptSegmentsBeforeFirstPrompt} transcript segments before the first prompt`
+      };
+    }
+    return { eligible: true };
+  }
+
+  const minimumSegmentsBetweenPrompts = effectiveMinimumSegmentsBetweenPrompts(
+    transcriptSegments,
+    profile
+  );
+  const segmentsSinceLastPrompt = transcriptSegments.filter(
+    (segment) => segment.timestamp > latestDecision.timestamp
+  ).length;
+  if (segmentsSinceLastPrompt < minimumSegmentsBetweenPrompts) {
+    return {
+      eligible: false,
+      reason: `waiting for ${minimumSegmentsBetweenPrompts} transcript segments between prompt actions`
+    };
+  }
+
+  return { eligible: true };
+}
+
+function effectiveMinimumSegmentsBetweenPrompts(
+  transcriptSegments: Array<{ text: string }>,
+  profile: EthereaRuntimeProfile
+): number {
+  if (isShortLineTranscript(transcriptSegments)) {
+    return Math.max(profile.minimumTranscriptSegmentsBetweenPrompts, 4);
+  }
+  return profile.minimumTranscriptSegmentsBetweenPrompts;
+}
+
+function isShortLineTranscript(transcriptSegments: Array<{ text: string }>): boolean {
+  const recent = transcriptSegments.slice(-12);
+  if (recent.length < 5) return false;
+  const wordCounts = recent.map((segment) => wordTokens(segment.text).length);
+  const averageWords = wordCounts.reduce((total, count) => total + count, 0) / wordCounts.length;
+  const shortLineRatio =
+    wordCounts.filter((count) => count > 0 && count <= 5).length / wordCounts.length;
+  return averageWords <= 6.5 || shortLineRatio >= 0.5;
+}
+
+function isEarlyEstablishingTravelContext(
+  transcriptSegments: Array<{ text: string }>
+): boolean {
+  if (transcriptSegments.length === 0 || transcriptSegments.length >= 4) return false;
+  const text = transcriptSegments.map((segment) => segment.text).join(" ").toLowerCase();
+  const establishingMotion =
+    /\b(i|we)\b/.test(text) &&
+    /\b(walk|walking|walked|drive|driving|drove|turn|turned|home|street|road|lane|rain|weather)\b/.test(
+      text
+    );
+  const concreteTask =
+    /\b(fix|repair|build|make|show|switch|add|remove|record|play|present|arrange|install)\b/.test(
+      text
+    );
+  return establishingMotion && !concreteTask;
+}
+
+function isRhetoricalUnderstandingCheck(text: string): boolean {
+  const normalized = text.toLowerCase().replace(/[’']/g, "");
+  return /\b(do|dont|don't|did|didnt|didn't)\s+you\s+understand\b/.test(normalized);
+}
+
+function isNarrativeRationalization(text: string): boolean {
+  const normalized = text.toLowerCase().replace(/[’']/g, "");
+  return /\b(i|we)\s+told\s+(myself|ourselves)\b/.test(normalized);
+}
+
+function isCessationOnlyHold(text: string): boolean {
+  const tokens = wordTokens(text);
+  if (tokens.length === 0 || tokens.length > 8) return false;
+  return /\b(stopped|ended|silent|silence|stillness|paused)\b/.test(text.toLowerCase());
+}
+
+function isNameOrWordAudioCue(text: string): boolean {
+  const normalized = text.toLowerCase();
+  return (
+    /\b(my|your|his|her|their|our)\s+name\b/.test(normalized) ||
+    /\b(words?|letters?|spoken|said|saying)\b/.test(normalized)
+  );
+}
+
+function isReplayedCompactSegment(
+  latest: string,
+  previousSegments: Array<{ text: string }>
+): boolean {
+  const latestTokens = new Set(wordTokens(latest));
+  if (latestTokens.size === 0 || latestTokens.size > 8) return false;
+  return previousSegments.some((segment) => {
+    const previousTokens = new Set(wordTokens(segment.text));
+    if (previousTokens.size === 0) return false;
+    const overlap = [...latestTokens].filter((token) => previousTokens.has(token)).length;
+    const containment = overlap / Math.min(latestTokens.size, previousTokens.size);
+    return containment >= 0.75;
+  });
+}
+
+function isShortFragmentWithoutVerb(text: string): boolean {
+  const tokens = wordTokens(text);
+  if (tokens.length === 0 || tokens.length > 4) return false;
+  return !tokens.some((token) =>
+    /^(am|is|are|was|were|be|being|been|do|does|did|have|has|had|can|can't|cannot|will|wait|waits|open|opens|close|closes|unlock|unlocks|lock|locks|free|frees|become|becomes|tell|tells|ask|asks|answer|answers)$/.test(
+      token
+    )
+  );
+}
+
+function wordTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .match(/[a-z0-9]+/g) ?? [];
 }
 
 function liveTranscript(context: PromptSourceContext | ToolContext): string {

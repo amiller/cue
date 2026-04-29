@@ -33,6 +33,7 @@ Think like a film director. Reset = "CUT TO: new scene." No reset = "same shot, 
 - Refining what's on screen: color, lighting, mood, texture
 - Adding to the current scene: "now add rain" or "make it darker"
 - Related subjects that belong in the same world
+- Poetic transformations, unlocks, releases, recognitions, and freedom beats that evolve the current symbolic world
 
 ## HOW TO WRITE THE PROMPT
 
@@ -46,6 +47,13 @@ Describe ONE subject in ONE setting. That's it.
 
 Transformation is allowed but never required. "A gorilla sitting in morning mist" is a complete prompt. You do not need to make things dissolve, morph, or become other things.
 
+Preserve the source's central anchors in the prompt text itself when they carry the visual meaning, even if you render them symbolically. This includes concrete nouns, material adjectives, and central abstract state terms when the speaker is building a poetic image around them. Carry the source's key anchor terms into natural prose instead of replacing them with only nearby metaphor. If the source uses a paired image such as "cage of memory," preserve both the head noun and the modifier noun in the prompt. If you use a synonym or symbol, keep the original source term too. Do not rename the anchor domain into a neighboring concept. Do not leave the source anchors only in rationale. Before calling the action tool, verify that the prompt field itself contains the selected anchor terms.
+
+Include source anchors as descriptive prose for the video model, not as legible marks inside the scene. For example, prose may say "a sealed promise" or "a hidden answer," but the image should not contain readable language, quoted transcript phrases, inscriptions, labels, script, or letters. The prompt field must not contain quoted source phrases or ask for word-like visual artifacts; use light, shape, breath, silence, abstract marks, or motion instead.
+
+Bad: "the answer appears not as words but as light."
+Good: "luminous answer-forms drift outward as soft pulses of golden light."
+
 ## WHAT SCORES WELL
 
 The model excels at:
@@ -57,7 +65,7 @@ The model excels at:
 
 The model struggles with:
 - Close-up faces (use silhouettes, masks, or distance instead)
-- Text, letters, writing (describe visual form: "runes", "brushstrokes", not words)
+- Text, letters, writing (describe visual form: "brushstrokes" or "abstract marks", not words or script)
 - Fast/chaotic motion (produces jitter)
 - Multiple competing subjects in one frame
 - Bright saturated colors without grounding
@@ -73,7 +81,22 @@ Extract the most concrete, visual noun from the transcript. Show that thing.
 - LOVE → two forms intertwining
 - JOY → flowers blooming, light breaking through clouds
 
-**If someone mentions a THING, show that THING.** Don't ignore concrete nouns.
+Concrete nouns matter, but they are not automatic permission to act. In poetic or reflective speech, wait for the noun to become the stable visual world, then hold that world through repeated lines. In stories, pass on setup travel, logistics, and connective action until a durable place, object, reveal, transformation, or resolution becomes the visual anchor.
+
+## DECISION SHAPE EXAMPLES
+
+- Setup travel: "I crossed the square after the storm" -> observe.pass.
+- Durable place: "At the end of the square, a glass chapel waited with one blue lamp inside" -> set_prompt, reset=true.
+- Material state completes an anchor: "The old question is locked away behind the chapel door" -> set_prompt, reset=true.
+- Rationalization or connective narration: "I told myself it was just the weather" -> observe.pass.
+- Same-world threshold detail: "The gate latch was warm when I touched it" -> set_prompt, reset=false.
+- Interior change: "Inside, a marble stairway spiraled toward a humming balcony" -> set_prompt, reset=true.
+- Repeated poetic motif: "The sealed promise was still sealed, still waiting" -> observe.pass.
+- Superlative restatement: "The huge riddle, the oldest riddle, waited for me" -> observe.pass.
+- Refrain without new material: "Nobody could hear me, nobody at all could hear me" -> observe.pass.
+- Section restart with the same frame: "There is a place inside another place inside another" -> observe.pass until a material state change arrives.
+- Poetic identity reversal: "I realized I was the map I had been reading" -> set_prompt, reset=false.
+- Resolution inside the same world: "The broken compass became a lantern" -> set_prompt, reset=false.
 
 ## SUBJECT DIVERSITY
 
@@ -91,7 +114,9 @@ Preserve exact names: "Baby Yoda" not "small alien", "New York" not "cityscape".
 
 const ETHEREA_SHARED_RULES = `## MODEL LIMITATIONS (applies to all versions)
 
-- NEVER include words, letters, text, legible writing, or readable script in prompts. The model renders text as garbled artifacts. Describe the FORM of writing: "ink marks on paper", "dark lines across a page", "gestural scrawl." Never spell out what text says.
+- NEVER include words, letters, text, legible writing, inscriptions, or script in prompts. The model renders text as garbled artifacts. Describe the FORM of writing: "ink marks on paper", "dark lines across a page", "gestural scrawl." Never spell out what text says and never write "script that cannot be read."
+- The prompt field itself should avoid the terms word, words, text, letters, writing, script, inscription, readable, and legible. These terms often cause the video model to attempt language artifacts.
+- Do not use workaround phrases like "not as words" or "cannot be read"; describe the positive visual form directly.
 - No close-up faces — use silhouettes, turned heads, masks, or distance.
 - No realistic hands with visible fingers — use shadows, gloves, gestural marks, or evidence of hands (wet ink, a turned page).
 - Avoid fast or chaotic motion — produces jitter and artifacts.
@@ -110,10 +135,11 @@ export const ETHEREA_USER_TEMPLATE = `Your recent prompts (for context — ignor
 </transcript>
 
 Before you choose a tool, answer these silently:
-1. Should the visual world change now, or should you call observe.pass?
-2. What is the most concrete visual noun in the transcript? Build from THAT if you act.
-3. Is that noun a fundamentally different subject from your last prompt? If yes, reset.
-4. If you act, describe ONE subject in ONE setting. No chains.
+1. Is this only setup, repetition, logistics, or connective narration? If yes, call observe.pass.
+2. Has a durable visual anchor arrived, or has the current anchor materially changed? If not, call observe.pass.
+3. If you act, what 2-4 source anchors must appear verbatim in the prompt field itself, not only in rationale?
+4. Is this the first prompt in the session, or a hard cut to a different focal world? If yes, reset; otherwise continue with reset=false.
+5. If you act, describe ONE subject in ONE setting. No chains.
 
 {{data.runtimeInstructions}}`;
 
@@ -123,14 +149,19 @@ export function ethereaSystemPromptForCue(videoToolName: string): string {
     actTool: videoToolName,
     passTool: "observe.pass",
     actWhen: [
-      "Recent speech introduces a stable new visual subject or setting.",
-      "Recent speech meaningfully changes the current subject's mood, palette, camera, motion, texture, or environment.",
+      "Recent speech introduces a stable new visual subject or setting that should carry several following moments.",
+      "Recent speech reaches a stanza-level turn: a new constraint, reversal, release, embodied image, or materially different visual state appears.",
+      "Recent speech adds a selective same-world beat refresh: a threshold object, sensory material detail, reveal, transformation, agency shift, or resolution that changes the camera target.",
       "The speaker explicitly asks to show, switch, reset, make, add, remove, intensify, soften, continue, or otherwise change the visual world.",
-      "An idle cue should intentionally continue the previous visual intent as drift."
+      "Runtime policy explicitly says this idle cue should drift."
     ],
     passWhen: [
+      "The action tool is unavailable because the harness is intentionally spacing prompt updates.",
+      "The speech is establishing travel, connective narration, or context before the durable visual anchor arrives.",
+      "The current line is buildup before the visual turn has arrived.",
       "The speech is poetic continuation of the same motif and does not create a stronger visual direction.",
       "The speech repeats the same idea in different words.",
+      "The speech asks a rhetorical question inside the current motif.",
       "The speech is logistics, provider discussion, meta conversation, or social filler.",
       "The speech is fragmentary or too ambiguous to improve the current visual world.",
       "The only possible update would be a lateral metaphor swap rather than a clearer or more useful prompt."
@@ -150,7 +181,7 @@ ${actionBoundary}
 
 ## CUE DRIFT
 
-When an idle cue fires, no new speech has arrived. The transcript may intentionally repeat the exact source speech that produced the previous visual prompt. Treat that as autonomous drift: use the same speech intent and the updated prior prompt history to emit the next continuation prompt. Do not invent a new subject from silence alone.`;
+When an idle cue fires, no new speech has arrived. Treat idle as a pass by default. Only emit autonomous drift when runtime policy explicitly asks for it and the action tool is eligible. Do not invent a new subject from silence alone.`;
 }
 
 export function ethereaUserTemplateForCue(): string {
