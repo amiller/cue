@@ -16,7 +16,13 @@
     "mcp": "pnpm --filter @cue/mcp run build && tsx packages/mcp/src/application/cue-mcp.cli.ts",
     "mcp:etherea": "CUE_SERVER_URL=http://localhost:8792 pnpm run mcp",
     "demo:but-coach": "pnpm run server -- examples/but-coach/server.config.ts",
-    "playground:etherea": "pnpm run server -- examples/etherea-prompt/server.config.ts"
+    "playground:etherea": "pnpm run server -- examples/etherea-prompt/server.config.ts",
+    "eval:poem": "pnpm build && tsx examples/etherea-prompt/poem-eval.ts",
+    "eval:stories": "pnpm build && tsx examples/etherea-prompt/story-eval.ts",
+    "eval:action-quality": "pnpm build && tsx examples/etherea-prompt/action-quality-eval.ts",
+    "eval:longlive-render": "pnpm build && tsx examples/etherea-prompt/longlive-scope-render-eval.ts",
+    "eval:moondream-effects": "pnpm build && tsx examples/etherea-prompt/moondream-effect-eval.ts",
+    "autoresearch:etherea": "pnpm build && tsx examples/etherea-prompt/autoresearch.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

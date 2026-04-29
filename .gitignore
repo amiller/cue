@@ -5,6 +5,8 @@ dist/
 .env.*
 !.env.example
 .cue/runs/
+.cue/evals/
+.cue/autoresearch/
 *.tsbuildinfo
 __pycache__/
 .pytest_cache/
