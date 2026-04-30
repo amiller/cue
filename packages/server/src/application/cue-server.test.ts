@@ -90,6 +90,104 @@ test("server accepts observations over HTTP and returns harness results", async 
   }
 });
 
+test("server streams Cue session events over WebSocket", async () => {
+  const llmProvider: LLMProvider = {
+    infer({ state }) {
+      return [
+        {
+          tool: "video.update_realtime_prompt",
+          arguments: {
+            prompt: `Blue room reacting to: ${state.transcriptText()}`,
+            reset: false
+          }
+        }
+      ];
+    }
+  };
+  const server = await startServer({
+    port: 0,
+    createHarness({ sessionId }) {
+      return new CueHarness({
+        sessionId,
+        cues: [new ManualHeartbeat()],
+        programs: [
+          {
+            name: "video",
+            llmProvider,
+            allowedTools: ["video.update_realtime_prompt"],
+            triggers: [Triggers.onCue("manual")]
+          }
+        ],
+        tools: [
+          new MappedActionTool({
+            name: "video.update_realtime_prompt",
+            description: "Update a realtime video prompt.",
+            mapper: (call) => [{ type: "video.update_prompt", payload: call.arguments }]
+          })
+        ]
+      });
+    }
+  });
+
+  let ws: WebSocket | undefined;
+  try {
+    ws = new WebSocket(`${server.url().replace("http", "ws")}/sessions/demo/events`);
+    const ready = waitForMessage<{ type: string; sessionId: string }>(
+      ws,
+      (candidate) => candidate.type === "ready"
+    );
+    const snapshot = waitForMessage<{ type: string; state: { transcript: string } }>(
+      ws,
+      (candidate) => candidate.type === "state.snapshot"
+    );
+    await waitForOpen(ws);
+    assert.equal((await ready).sessionId, "demo");
+    assert.equal((await snapshot).state.transcript, "");
+
+    const transcript = waitForMessage<{
+      type: string;
+      text: string;
+      isFinal: boolean;
+      fullTranscript: string;
+    }>(ws, (candidate) => candidate.type === "transcript");
+    const actions = waitForMessage<{
+      type: string;
+      actions: Array<{ type: string; payload: { prompt: string; reset: boolean } }>;
+    }>(ws, (candidate) => candidate.type === "actions");
+    const prompt = waitForMessage<{
+      type: string;
+      prompt: string;
+      reset: boolean;
+      actionType: string;
+    }>(ws, (candidate) => candidate.type === "prompt");
+
+    const response = await fetch(`${server.url()}/sessions/demo/observations`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(transcriptObservation("The room turns blue.", { timestamp: 1 }))
+    });
+    assert.equal(response.status, 200);
+
+    const transcriptMessage = await transcript;
+    assert.equal(transcriptMessage.text, "The room turns blue.");
+    assert.equal(transcriptMessage.isFinal, true);
+    assert.equal(transcriptMessage.fullTranscript, "The room turns blue.");
+
+    const actionsMessage = await actions;
+    assert.equal(actionsMessage.actions[0]?.type, "video.update_prompt");
+    assert.equal(actionsMessage.actions[0]?.payload.prompt, "Blue room reacting to: The room turns blue.");
+
+    const promptMessage = await prompt;
+    assert.equal(promptMessage.actionType, "video.update_prompt");
+    assert.equal(promptMessage.prompt, "Blue room reacting to: The room turns blue.");
+    assert.equal(promptMessage.reset, false);
+    ws.close();
+  } finally {
+    ws?.close();
+    await server.close();
+  }
+});
+
 test("server records observations, decisions, and actions to JSONL", async () => {
   const runDir = await mkdtemp(join(tmpdir(), "cue-recording-"));
   const llmProvider: LLMProvider = {
@@ -401,6 +499,10 @@ test("deepgramTranscriptionProvider emits stream idle observations", async () =>
   const deepgramAddress = deepgram.address();
   assert.ok(deepgramAddress && typeof deepgramAddress === "object");
   const deepgramUrl = `ws://127.0.0.1:${deepgramAddress.port}/listen`;
+  const deepgramRequests: string[] = [];
+  deepgram.on("connection", (_ws, request) => {
+    deepgramRequests.push(request.url ?? "");
+  });
 
   const llmProvider: LLMProvider = {
     infer({ cue, observation }) {
@@ -422,6 +524,9 @@ test("deepgramTranscriptionProvider emits stream idle observations", async () =>
     transcriptionProvider: deepgramTranscriptionProvider({
       apiKey: "test-key",
       url: deepgramUrl,
+      encoding: "linear16",
+      sampleRate: 48000,
+      channels: 1,
       idleTimeoutSeconds: 0.05
     }),
     createHarness({ sessionId }) {
@@ -460,6 +565,9 @@ test("deepgramTranscriptionProvider emits stream idle observations", async () =>
     }>(ws, (candidate) => candidate.type === "transcriber.lifecycle" && candidate.event === "stream_idle");
     assert.equal(idle.results?.[0]?.toolResults[0]?.actions[0]?.type, "test.idle");
     assert.equal(actions.length, 1);
+    assert.match(deepgramRequests[0] ?? "", /encoding=linear16/);
+    assert.match(deepgramRequests[0] ?? "", /sample_rate=48000/);
+    assert.match(deepgramRequests[0] ?? "", /channels=1/);
     ws.close();
   } finally {
     await server.close();

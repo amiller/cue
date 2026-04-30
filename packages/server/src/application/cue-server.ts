@@ -120,6 +120,9 @@ export interface DeepgramTranscriptionConfig {
   url?: string;
   model?: string;
   language?: string;
+  encoding?: string;
+  sampleRate?: number;
+  channels?: number;
   smartFormat?: boolean;
   interimResults?: boolean;
   punctuate?: boolean;
@@ -181,7 +184,16 @@ interface NormalizedRecordingConfig {
 
 interface RouteMatch {
   sessionId: string;
-  route: "agent" | "observations" | "runtime" | "state" | "ws" | "transcription" | "vlm" | "vision";
+  route:
+    | "agent"
+    | "events"
+    | "observations"
+    | "runtime"
+    | "state"
+    | "ws"
+    | "transcription"
+    | "vlm"
+    | "vision";
 }
 
 interface DeepgramStreamState {
@@ -197,6 +209,7 @@ interface DeepgramStreamState {
 
 export class CueServer {
   private readonly sessions = new Map<string, CueHarness>();
+  private readonly eventClients = new Map<string, Set<WebSocket>>();
   private readonly server: http.Server;
   private readonly wss = new WebSocketServer({ noServer: true });
   private readonly recording: NormalizedRecordingConfig;
@@ -215,6 +228,7 @@ export class CueServer {
       if (
         !match ||
         (match.route !== "ws" &&
+          match.route !== "events" &&
           match.route !== "transcription" &&
           match.route !== "vlm" &&
           match.route !== "vision")
@@ -223,6 +237,10 @@ export class CueServer {
         return;
       }
       this.wss.handleUpgrade(request, socket, head, (ws) => {
+        if (match.route === "events") {
+          this.handleEventsWebSocket(match.sessionId, ws);
+          return;
+        }
         if (match.route === "transcription") {
           this.handleTranscriptionWebSocket(match.sessionId, ws);
           return;
@@ -347,6 +365,51 @@ export class CueServer {
       });
     });
     ws.send(JSON.stringify({ type: "ready", sessionId }));
+  }
+
+  private handleEventsWebSocket(sessionId: string, ws: WebSocket): void {
+    const clients = this.eventClients.get(sessionId) ?? new Set<WebSocket>();
+    clients.add(ws);
+    this.eventClients.set(sessionId, clients);
+
+    ws.on("message", (raw) => {
+      this.handleEventsWebSocketMessage(ws, raw.toString());
+    });
+    ws.on("close", () => {
+      clients.delete(ws);
+      if (clients.size === 0) {
+        this.eventClients.delete(sessionId);
+      }
+    });
+
+    this.sendWebSocketJson(ws, { type: "ready", sessionId });
+    this.session(sessionId)
+      .then((harness) => {
+        this.sendWebSocketJson(ws, {
+          type: "state.snapshot",
+          sessionId,
+          state: harness.state.snapshot()
+        });
+        const latestPrompt = this.latestPromptEvent(sessionId, harness);
+        if (latestPrompt) {
+          this.sendWebSocketJson(ws, latestPrompt);
+        }
+      })
+      .catch((error) => {
+        this.sendWebSocketJson(ws, { type: "error", error: String(error?.message ?? error) });
+        ws.close();
+      });
+  }
+
+  private handleEventsWebSocketMessage(ws: WebSocket, raw: string): void {
+    try {
+      const message = JSON.parse(raw) as JsonObject;
+      if (message.type === "ping") {
+        this.sendWebSocketJson(ws, { type: "pong" });
+      }
+    } catch {
+      // Passive event clients do not need to send messages.
+    }
   }
 
   private handleTranscriptionWebSocket(sessionId: string, ws: WebSocket): void {
@@ -750,8 +813,96 @@ export class CueServer {
       results.push(result);
       await this.recordHarnessResult(sessionId, result, transport, traceStart);
       await this.emitActions(sessionId, result, transport);
+      this.broadcastEventObservation(sessionId, harness, observation, result);
     }
     return results;
+  }
+
+  private broadcastEventObservation(
+    sessionId: string,
+    harness: CueHarness,
+    observation: Observation,
+    result: HarnessResult
+  ): void {
+    this.broadcastSessionEvent(sessionId, {
+      type: "observation",
+      sessionId,
+      observation: observation as unknown as JsonObject
+    });
+
+    if (observation.type === "transcript.segment") {
+      const speaker =
+        typeof observation.payload.speaker === "string" ? observation.payload.speaker : undefined;
+      this.broadcastSessionEvent(sessionId, {
+        type: "transcript",
+        sessionId,
+        text: String(observation.payload.text ?? ""),
+        isFinal: Boolean(observation.payload.isFinal ?? true),
+        ...(speaker ? { speaker } : {}),
+        timestamp: observation.timestamp,
+        fullTranscript: harness.state.transcriptText({ maxChars: 4000 })
+      });
+    }
+
+    const actions = result.toolResults.flatMap((toolResult) => toolResult.actions);
+    if (actions.length > 0) {
+      this.broadcastSessionEvent(sessionId, {
+        type: "actions",
+        sessionId,
+        actions: actions as unknown as JsonObject[]
+      });
+      for (const action of actions) {
+        this.broadcastSessionEvent(sessionId, {
+          type: "action",
+          sessionId,
+          action: action as unknown as JsonObject
+        });
+        const promptEvent = promptEventFromAction(sessionId, action);
+        if (promptEvent) {
+          this.broadcastSessionEvent(sessionId, promptEvent);
+        }
+      }
+    }
+
+    if (observation.type === "vision.description") {
+      this.broadcastSessionEvent(sessionId, {
+        type: "vision.description",
+        sessionId,
+        text: String(observation.payload.text ?? ""),
+        timestamp: observation.timestamp
+      });
+    }
+
+    if (observation.type === "signal.value" && typeof observation.payload.name === "string") {
+      this.broadcastSessionEvent(sessionId, {
+        type: "signal",
+        sessionId,
+        name: observation.payload.name,
+        value: observation.payload.value ?? null,
+        timestamp: observation.timestamp
+      });
+    }
+  }
+
+  private broadcastSessionEvent(sessionId: string, message: JsonObject): void {
+    const clients = this.eventClients.get(sessionId);
+    if (!clients) return;
+    for (const client of clients) {
+      this.sendWebSocketJson(client, message);
+    }
+  }
+
+  private latestPromptEvent(sessionId: string, harness: CueHarness): JsonObject | undefined {
+    const recent = harness.state.decisionHistory.recent({ maxItems: 50, includePassSpans: false });
+    for (let index = recent.length - 1; index >= 0; index -= 1) {
+      const item = recent[index];
+      if (item?.kind !== "tool_call") continue;
+      for (const action of item.result.actions) {
+        const event = promptEventFromAction(sessionId, action);
+        if (event) return event;
+      }
+    }
+    return undefined;
   }
 
   private async emitActions(
@@ -907,10 +1058,15 @@ export class CueServer {
           description: "Inject one observation or an observations array.",
           schemaRef: "#/schemas/observation"
         },
-        events: {
+        ws: {
           method: "WEBSOCKET",
           path: sessionPath(sessionId, "ws").replace(/^http/, "ws"),
           description: "Send observation messages and receive harness results."
+        },
+        events: {
+          method: "WEBSOCKET",
+          path: sessionPath(sessionId, "events").replace(/^http/, "ws"),
+          description: "Subscribe to session state, transcript, action, prompt, vision, and signal events."
         },
         transcription: {
           method: "WEBSOCKET",
@@ -959,7 +1115,7 @@ export class CueServer {
   private matchRoute(rawUrl: string): RouteMatch | undefined {
     const url = new URL(rawUrl, "http://localhost");
     const match = url.pathname.match(
-      /^\/sessions\/([^/]+)\/(agent|observations|runtime|state|ws|transcription|vlm|vision)$/
+      /^\/sessions\/([^/]+)\/(agent|events|observations|runtime|state|ws|transcription|vlm|vision)$/
     );
     if (!match) return undefined;
     return {
@@ -1556,6 +1712,21 @@ function objectRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function promptEventFromAction(sessionId: string, action: Action): JsonObject | undefined {
+  const payload = objectRecord(action.payload);
+  if (!payload) return undefined;
+  const prompt = payload?.prompt;
+  if (typeof prompt !== "string" || prompt.trim().length === 0) return undefined;
+  return {
+    type: "prompt",
+    sessionId,
+    actionType: action.type,
+    prompt,
+    reset: payload.reset === true,
+    payload: payload as JsonObject
+  };
+}
+
 function policyType(config: Record<string, unknown>): string {
   const type = stringValue(config.type) ?? stringValue(config.kind) ?? stringValue(config.name);
   if (!type) {
@@ -1651,6 +1822,15 @@ function deepgramUrl(config: DeepgramTranscriptionConfig): string {
   url.searchParams.set("smart_format", String(config.smartFormat ?? true));
   url.searchParams.set("interim_results", String(config.interimResults ?? true));
   url.searchParams.set("punctuate", String(config.punctuate ?? true));
+  if (config.encoding) {
+    url.searchParams.set("encoding", config.encoding);
+  }
+  if (config.sampleRate !== undefined) {
+    url.searchParams.set("sample_rate", String(config.sampleRate));
+  }
+  if (config.channels !== undefined) {
+    url.searchParams.set("channels", String(config.channels));
+  }
   if (config.diarize !== undefined) {
     url.searchParams.set("diarize", String(config.diarize));
   }

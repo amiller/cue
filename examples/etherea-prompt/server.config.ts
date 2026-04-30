@@ -280,6 +280,9 @@ export default {
     apiKey: process.env.DEEPGRAM_API_KEY,
     model: process.env.DEEPGRAM_MODEL ?? "nova-3",
     language: process.env.DEEPGRAM_LANGUAGE ?? "en-US",
+    encoding: process.env.CUE_TRANSCRIPTION_ENCODING,
+    sampleRate: numberFromEnv("CUE_TRANSCRIPTION_SAMPLE_RATE"),
+    channels: numberFromEnv("CUE_TRANSCRIPTION_CHANNELS"),
     smartFormat: true,
     interimResults: true,
     punctuate: true,
@@ -502,6 +505,13 @@ function stringFrom(value: unknown): string | undefined {
 
 function numberFrom(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function numberFromEnv(name: string): number | undefined {
+  const raw = process.env[name];
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : undefined;
 }
 
 function setNumber<K extends keyof EthereaRuntimeProfile>(
