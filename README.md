@@ -69,7 +69,8 @@ Etherea shows why that matters.
 
 ## Provider Slots
 
-Cue has three provider slots:
+Cue has provider slots for input signals, model decisions, and external
+outputs:
 
 ```text
 transcriptionProvider
@@ -78,11 +79,16 @@ transcriptionProvider
 vlmProvider
   images/video/world state -> vision.description and signal.value observations
 
+outputProviders
+  model-selected actions -> external systems, status, and available outputs
+
 llmProvider
   Cue state + cue + eligible tools -> tool call or observe.pass
 ```
 
-The first two providers produce observations. The LLM provider chooses actions.
+The transcription and VLM providers produce observations. The LLM provider
+chooses actions. Output providers apply selected actions to external systems and
+publish output availability for clients.
 
 The LLM provider sees the current state, the cue that woke it, and the tools
 eligible at that moment.
@@ -121,6 +127,42 @@ That gives vision the same shape as transcript. For example, a Moondream probe
 can ask "is there a dog visible?" once per second, emit
 `vision.dog_present = 0.92`, and let `SignalThresholdCue` wake a program on the
 rising edge.
+
+Output providers sit after the LLM tool call. They declare what a client can
+expect from a Cue session, such as text outputs, prompt outputs, or realtime
+video outputs. They also declare which parameters actions may mutate.
+
+The built-in `scopeLongLiveOutputProvider` maps Etherea's
+`video.update_prompt` action to Scope's LongLive/Wan prompt endpoint. When a
+WHEP URL is configured or derived, Cue emits `source.available` so Easel-like
+clients can attach the realtime video as a source/layer without hard-coding the
+pod URL.
+
+```ts
+import { scopeLongLiveOutputProvider } from "@cue/server";
+
+export default {
+  outputs: [
+    { id: "transcript", kind: "text", label: "Transcript", event: "transcript" },
+    { id: "current_prompt", kind: "text", label: "Current Prompt", event: "prompt" },
+    {
+      id: "etherea_video",
+      kind: "video",
+      label: "Etherea Video",
+      provider: "scope.longlive",
+      transport: "whep"
+    }
+  ],
+  outputProviders: [
+    scopeLongLiveOutputProvider({
+      outputId: "etherea_video",
+      scopeUrl: process.env.CUE_SCOPE_URL,
+      whepUrl: process.env.CUE_SCOPE_WHEP_URL,
+      streamPath: "longlive"
+    })
+  ]
+};
+```
 
 Live providers can also emit lifecycle observations. For example, Deepgram and
 VoxTerm can emit `transcription.stream_idle` when their streams remain open and
@@ -239,7 +281,7 @@ The built-in server routes are:
 /sessions/:id/vlm            frame/world-state websocket handled by vlmProvider
 /sessions/:id/observations   direct observation ingest
 /sessions/:id/ws             generic realtime observation websocket
-/sessions/:id/events         passive state/transcript/action/prompt event stream
+/sessions/:id/events         passive state/transcript/action/prompt/output event stream
 ```
 
 Apps that want to observe Cue should subscribe to `/sessions/:id/events`. Apps
@@ -608,9 +650,10 @@ ws://localhost:8790/sessions/demo/events
 ```
 
 The event stream sends `ready`, `state.snapshot`, `observation`, `transcript`,
-`actions`, `action`, `prompt`, `vision.description`, and `signal` messages.
-This is the surface Easel-like apps should use when they need Cue's realtime
-transcript, current prompt, and metadata.
+`actions`, `action`, `prompt`, `vision.description`, `signal`,
+`output.available`, `source.available`, and `output.status` messages. This is
+the surface Easel-like apps should use when they need Cue's realtime transcript,
+current prompt, metadata, and declared outputs.
 
 Runtime boundary:
 

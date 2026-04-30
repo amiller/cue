@@ -111,9 +111,10 @@ WS    /sessions/:id/transcription  provider-specific transcription input websock
 WS    /sessions/:id/vlm            frame/world-state websocket handled by the VLM provider
 ```
 
-- `/sessions/:id/events` is passive subscription only. It sends `ready`, `state.snapshot`, `observation`, `transcript`, `actions`, `action`, `prompt`, `vision.description`, and `signal`.
+- `/sessions/:id/events` is passive subscription only. It sends `ready`, `state.snapshot`, `observation`, `transcript`, `actions`, `action`, `prompt`, `vision.description`, `signal`, `output.available`, `source.available`, and `output.status`.
 - Event clients may send `ping`; do not ingest observations through `/events`.
 - Observation ingress belongs to `/observations`, `/ws`, `/transcription`, or `/vlm`.
+- Client apps that render external media should listen for `source.available` rather than hard-coding provider URLs.
 - The playground is a reference/debug client, not the required host for other apps.
 
 Native client app pattern:
@@ -130,12 +131,15 @@ Native client app pattern:
 - `LLMProvider`: model-selected decisions and tool calls.
 - `TranscriptionProvider`: live transcript ingestion through `/sessions/:id/transcription`.
 - `VLMProvider`: image/frame/world-state ingestion through `/sessions/:id/vlm`.
+- `CueOutputProvider`: external output systems that declare outputs, mutable parameters, action mappings, availability, and status events.
 - Deepgram transcription through `deepgramTranscriptionProvider`.
 - VoxTerm transcription through `voxtermTranscriptionProvider`.
 - Moondream vision through `moondreamVLMProvider`.
+- Scope/LongLive output control through `scopeLongLiveOutputProvider`.
 - Frame feedback through `video-feedback-bridge.ts`.
 - Moondream VLM responses ingest as `vision.description`.
 - Moondream probes can emit `signal.value` observations.
+- Video outputs with a URL should emit `source.available`; provider action feedback should emit `output.status`.
 
 Deepgram native PCM env for Easel/native clients:
 

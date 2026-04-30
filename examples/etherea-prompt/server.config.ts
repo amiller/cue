@@ -22,6 +22,7 @@ import {
   deepgramTranscriptionProvider,
   moondreamVLMProvider,
   type MoondreamVisionProbe,
+  scopeLongLiveOutputProvider,
   type CueServerConfig
 } from "@cue/server";
 import {
@@ -271,6 +272,41 @@ function realtimeVideoPromptTool(): MappedActionTool {
 export default {
   port: 8792,
   staticDir: resolve("examples/playground/public"),
+  outputs: [
+    {
+      id: "transcript",
+      kind: "text",
+      label: "Transcript",
+      event: "transcript"
+    },
+    {
+      id: "current_prompt",
+      kind: "text",
+      label: "Current Prompt",
+      event: "prompt"
+    },
+    {
+      id: "etherea_video",
+      kind: "video",
+      label: "Etherea Video",
+      provider: "scope.longlive",
+      transport: "whep"
+    }
+  ],
+  outputProviders: [
+    scopeLongLiveOutputProvider({
+      outputId: "etherea_video",
+      label: "Etherea Video",
+      scopeUrl: process.env.CUE_SCOPE_URL ?? process.env.SCOPE_URL,
+      whepUrl: process.env.CUE_SCOPE_WHEP_URL ?? process.env.SCOPE_WHEP_URL,
+      rtmpUrl: process.env.CUE_RTMP_URL ?? process.env.RTMP_URL,
+      pipelineId: process.env.CUE_SCOPE_PIPELINE_ID ?? "longlive",
+      streamPath: process.env.CUE_SCOPE_STREAM_PATH ?? "longlive",
+      width: numberFromEnv("CUE_SCOPE_WIDTH") ?? 832,
+      height: numberFromEnv("CUE_SCOPE_HEIGHT") ?? 480,
+      dryRun: process.env.CUE_SCOPE_DRY_RUN === "true"
+    })
+  ],
   recording: {
     enabled: process.env.CUE_RECORDING_ENABLED !== "false",
     dir: process.env.CUE_RECORDING_DIR ?? ".cue/runs"

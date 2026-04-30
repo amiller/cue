@@ -66,6 +66,8 @@ export interface AgentManifestContext extends RuntimeContext {
 export interface CueServerConfig {
   port?: number;
   staticDir?: string;
+  outputs?: CueOutputDefinition[];
+  outputProviders?: CueOutputProvider[];
   transcriptionProvider?: TranscriptionProvider;
   vlmProvider?: VLMProvider;
   vLLMProvider?: VLMProvider;
@@ -158,6 +160,56 @@ export interface VLMConnection {
 }
 
 export type RealtimeVisionConnection = VLMConnection;
+
+export interface CueOutputDefinition {
+  id: string;
+  kind: "video" | "text" | "signal" | "action" | string;
+  label?: string;
+  provider?: string;
+  event?: string;
+  source?: string;
+  transport?: string;
+  url?: string;
+  metadata?: JsonObject;
+}
+
+export interface CueOutputAvailability extends CueOutputDefinition {
+  status?: "available" | "pending" | "unavailable" | string;
+}
+
+export interface CueOutputParameterDefinition {
+  type: "string" | "number" | "integer" | "boolean" | "object" | "array" | string;
+  description?: string;
+  minimum?: number;
+  maximum?: number;
+  default?: string | number | boolean | null;
+  mutableBy?: string[];
+}
+
+export interface CueOutputActionDefinition {
+  description?: string;
+  parameters?: string[];
+  endpoint?: string;
+  method?: string;
+}
+
+export interface OutputProviderContext {
+  sessionId: string;
+  sendEvent(message: JsonObject): void;
+}
+
+export interface OutputProviderActionContext extends OutputProviderContext, ActionContext {}
+
+export interface CueOutputProvider {
+  provider: string;
+  name?: string;
+  outputs?: CueOutputDefinition[];
+  parameters?: Record<string, CueOutputParameterDefinition>;
+  actions?: Record<string, CueOutputActionDefinition>;
+  available?(context: OutputProviderContext): CueOutputAvailability[] | Promise<CueOutputAvailability[]>;
+  handleAction?(action: Action, context: OutputProviderActionContext): void | Promise<void>;
+  status?(context: OutputProviderContext): JsonObject | Promise<JsonObject>;
+}
 
 export interface CueServerOptions {
   port: number;
@@ -384,7 +436,7 @@ export class CueServer {
 
     this.sendWebSocketJson(ws, { type: "ready", sessionId });
     this.session(sessionId)
-      .then((harness) => {
+      .then(async (harness) => {
         this.sendWebSocketJson(ws, {
           type: "state.snapshot",
           sessionId,
@@ -394,6 +446,7 @@ export class CueServer {
         if (latestPrompt) {
           this.sendWebSocketJson(ws, latestPrompt);
         }
+        await this.sendAvailableOutputs(sessionId, ws);
       })
       .catch((error) => {
         this.sendWebSocketJson(ws, { type: "error", error: String(error?.message ?? error) });
@@ -892,6 +945,50 @@ export class CueServer {
     }
   }
 
+  private async sendAvailableOutputs(sessionId: string, ws: WebSocket): Promise<void> {
+    for (const event of await this.availableOutputEvents(sessionId)) {
+      this.sendWebSocketJson(ws, event);
+    }
+  }
+
+  private async broadcastAvailableOutputs(sessionId: string): Promise<void> {
+    for (const event of await this.availableOutputEvents(sessionId)) {
+      this.broadcastSessionEvent(sessionId, event);
+    }
+  }
+
+  private async availableOutputEvents(sessionId: string): Promise<JsonObject[]> {
+    const events: JsonObject[] = [];
+    const dynamicOutputs: CueOutputAvailability[] = [];
+    for (const provider of this.options.config.outputProviders ?? []) {
+      if (!provider.available) continue;
+      const outputs = await provider.available({
+        sessionId,
+        sendEvent: (message) => this.broadcastOutputProviderEvent(sessionId, message)
+      });
+      dynamicOutputs.push(...outputs);
+    }
+
+    const dynamicOutputIds = new Set(dynamicOutputs.map((output) => output.id));
+    for (const output of configuredOutputs(this.options.config)) {
+      if (!dynamicOutputIds.has(output.id)) events.push(outputAvailableEvent(sessionId, output));
+    }
+
+    for (const output of dynamicOutputs) {
+      events.push(outputAvailableEvent(sessionId, output));
+      const sourceEvent = sourceAvailableEvent(sessionId, output);
+      if (sourceEvent) events.push(sourceEvent);
+    }
+    return events;
+  }
+
+  private broadcastOutputProviderEvent(sessionId: string, message: JsonObject): void {
+    this.broadcastSessionEvent(sessionId, {
+      sessionId,
+      ...message
+    });
+  }
+
   private latestPromptEvent(sessionId: string, harness: CueHarness): JsonObject | undefined {
     const recent = harness.state.decisionHistory.recent({ maxItems: 50, includePassSpans: false });
     for (let index = recent.length - 1; index >= 0; index -= 1) {
@@ -910,11 +1007,24 @@ export class CueServer {
     result: HarnessResult,
     transport: "http" | "websocket"
   ): Promise<void> {
-    if (!this.options.config.onAction) return;
+    let outputProviderHandled = false;
     for (const toolResult of result.toolResults) {
       for (const action of toolResult.actions) {
-        await this.options.config.onAction(action, { sessionId, result, transport });
+        for (const provider of this.options.config.outputProviders ?? []) {
+          if (!provider.handleAction || !outputProviderHandlesAction(provider, action)) continue;
+          outputProviderHandled = true;
+          await provider.handleAction(action, {
+            sessionId,
+            result,
+            transport,
+            sendEvent: (message) => this.broadcastOutputProviderEvent(sessionId, message)
+          });
+        }
+        await this.options.config.onAction?.(action, { sessionId, result, transport });
       }
+    }
+    if (outputProviderHandled) {
+      await this.broadcastAvailableOutputs(sessionId);
     }
   }
 
@@ -1081,6 +1191,8 @@ export class CueServer {
       },
       runtime,
       recording,
+      outputs: configuredOutputs(this.options.config) as unknown as JsonObject[],
+      outputProviders: summarizeOutputProviders(this.options.config.outputProviders),
       providers: runtime.providers ?? {},
       programs: harness.programs.map((program) => ({
         name: program.name,
@@ -1230,8 +1342,10 @@ function baseRuntimeSummary(harness: CueHarness, config: CueServerConfig): JsonO
     providers: {
       transcription: summarizeTranscriptionProvider(config.transcriptionProvider),
       vlm: summarizeProvider(config.vlmProvider ?? config.vLLMProvider),
-      llm: summarizeProvider(config.llmProvider)
+      llm: summarizeProvider(config.llmProvider),
+      outputs: summarizeOutputProviders(config.outputProviders)
     },
+    outputs: configuredOutputs(config) as unknown as JsonObject[],
     cues: harness.cues.map((policy) => summarizePolicy(policy))
   };
 }
@@ -1644,6 +1758,62 @@ function summarizeProvider(provider: unknown): JsonObject {
           : "custom",
     config: sanitizeConfig(record)
   };
+}
+
+function summarizeOutputProviders(providers: CueOutputProvider[] | undefined): JsonObject[] {
+  return (providers ?? []).map((provider) => ({
+    provider: provider.provider,
+    ...(provider.name ? { name: provider.name } : {}),
+    outputs: (provider.outputs ?? []) as unknown as JsonObject[],
+    parameters: (provider.parameters ?? {}) as unknown as JsonObject,
+    actions: (provider.actions ?? {}) as unknown as JsonObject
+  }));
+}
+
+function configuredOutputs(config: CueServerConfig): CueOutputDefinition[] {
+  const outputs: CueOutputDefinition[] = [];
+  const seen = new Set<string>();
+  const add = (output: CueOutputDefinition): void => {
+    if (!output.id || seen.has(output.id)) return;
+    seen.add(output.id);
+    outputs.push(output);
+  };
+
+  for (const output of config.outputs ?? []) add(output);
+  for (const provider of config.outputProviders ?? []) {
+    for (const output of provider.outputs ?? []) add(output);
+  }
+  return outputs;
+}
+
+function outputAvailableEvent(sessionId: string, output: CueOutputAvailability): JsonObject {
+  return {
+    type: "output.available",
+    sessionId,
+    output: output as unknown as JsonObject
+  };
+}
+
+function sourceAvailableEvent(sessionId: string, output: CueOutputAvailability): JsonObject | undefined {
+  if (output.kind !== "video") return undefined;
+  const url = typeof output.url === "string" ? output.url : undefined;
+  if (!url) return undefined;
+  return {
+    type: "source.available",
+    sessionId,
+    sourceId: output.id,
+    kind: output.kind,
+    label: output.label ?? output.id,
+    provider: output.provider ?? null,
+    transport: output.transport ?? null,
+    url,
+    output: output as unknown as JsonObject
+  };
+}
+
+function outputProviderHandlesAction(provider: CueOutputProvider, action: Action): boolean {
+  if (!provider.actions) return true;
+  return Object.prototype.hasOwnProperty.call(provider.actions, action.type);
 }
 
 function summarizePolicy(policy: unknown): JsonObject {

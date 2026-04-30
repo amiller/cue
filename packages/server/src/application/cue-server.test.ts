@@ -188,6 +188,163 @@ test("server streams Cue session events over WebSocket", async () => {
   }
 });
 
+test("server exposes Cue outputs and routes actions through output providers", async () => {
+  const llmProvider: LLMProvider = {
+    infer({ state }) {
+      return [
+        {
+          tool: "video.update_realtime_prompt",
+          arguments: {
+            prompt: `Projected field: ${state.transcriptText()}`,
+            reset: true
+          }
+        }
+      ];
+    }
+  };
+  const handled: Array<{ type: string; payload: unknown }> = [];
+  const server = await startServer({
+    port: 0,
+    outputs: [
+      {
+        id: "transcript",
+        kind: "text",
+        label: "Transcript",
+        event: "transcript"
+      }
+    ],
+    outputProviders: [
+      {
+        provider: "test.video",
+        name: "test.video",
+        outputs: [
+          {
+            id: "etherea_video",
+            kind: "video",
+            label: "Etherea Video",
+            provider: "test.video",
+            transport: "whep"
+          }
+        ],
+        parameters: {
+          prompt: {
+            type: "string",
+            mutableBy: ["video.update_prompt"]
+          }
+        },
+        actions: {
+          "video.update_prompt": {
+            method: "POST",
+            endpoint: "/prompt",
+            parameters: ["prompt"]
+          }
+        },
+        available() {
+          return [
+            {
+              id: "etherea_video",
+              kind: "video",
+              label: "Etherea Video",
+              provider: "test.video",
+              transport: "whep",
+              url: "https://scope.example/longlive/whep",
+              status: "available"
+            }
+          ];
+        },
+        handleAction(action, context) {
+          handled.push({ type: action.type, payload: action.payload });
+          context.sendEvent({
+            type: "output.status",
+            outputId: "etherea_video",
+            provider: "test.video",
+            status: "applied"
+          });
+        }
+      }
+    ],
+    createHarness({ sessionId }) {
+      return new CueHarness({
+        sessionId,
+        cues: [new ManualHeartbeat()],
+        programs: [
+          {
+            name: "video",
+            llmProvider,
+            allowedTools: ["video.update_realtime_prompt"],
+            triggers: [Triggers.onCue("manual")]
+          }
+        ],
+        tools: [
+          new MappedActionTool({
+            name: "video.update_realtime_prompt",
+            description: "Update a realtime video prompt.",
+            mapper: (call) => [{ type: "video.update_prompt", payload: call.arguments }]
+          })
+        ]
+      });
+    }
+  });
+
+  let ws: WebSocket | undefined;
+  try {
+    const manifestResponse = await fetch(`${server.url()}/sessions/demo/agent`);
+    assert.equal(manifestResponse.status, 200);
+    const manifest = (await manifestResponse.json()) as {
+      outputs: Array<{ id: string; kind: string }>;
+      outputProviders: Array<{ provider: string; actions: Record<string, unknown> }>;
+    };
+    assert.equal(manifest.outputs.some((output) => output.id === "transcript"), true);
+    assert.equal(manifest.outputs.some((output) => output.id === "etherea_video"), true);
+    assert.equal(manifest.outputProviders[0]?.provider, "test.video");
+    assert.ok(manifest.outputProviders[0]?.actions["video.update_prompt"]);
+
+    ws = new WebSocket(`${server.url().replace("http", "ws")}/sessions/demo/events`);
+    const outputAvailable = waitForMessage<{
+      type: string;
+      output: { id: string; status?: string; url?: string };
+    }>(
+      ws,
+      (candidate) => candidate.type === "output.available" && candidate.output?.id === "etherea_video"
+    );
+    const source = waitForMessage<{
+      type: string;
+      sourceId: string;
+      transport: string;
+      url: string;
+    }>(ws, (candidate) => candidate.type === "source.available");
+    await waitForOpen(ws);
+    const outputAvailableMessage = await outputAvailable;
+    assert.equal(outputAvailableMessage.output.status, "available");
+    assert.equal(outputAvailableMessage.output.url, "https://scope.example/longlive/whep");
+    const sourceMessage = await source;
+    assert.equal(sourceMessage.sourceId, "etherea_video");
+    assert.equal(sourceMessage.transport, "whep");
+    assert.equal(sourceMessage.url, "https://scope.example/longlive/whep");
+
+    const status = waitForMessage<{ type: string; outputId: string; status: string }>(
+      ws,
+      (candidate) => candidate.type === "output.status"
+    );
+    const response = await fetch(`${server.url()}/sessions/demo/observations`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(transcriptObservation("A field appears.", { timestamp: 1 }))
+    });
+    assert.equal(response.status, 200);
+    assert.equal(handled[0]?.type, "video.update_prompt");
+    assert.equal(
+      (handled[0]?.payload as { prompt?: string } | undefined)?.prompt,
+      "Projected field: A field appears."
+    );
+    assert.equal((await status).outputId, "etherea_video");
+    ws.close();
+  } finally {
+    ws?.close();
+    await server.close();
+  }
+});
+
 test("server records observations, decisions, and actions to JSONL", async () => {
   const runDir = await mkdtemp(join(tmpdir(), "cue-recording-"));
   const llmProvider: LLMProvider = {
