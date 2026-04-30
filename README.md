@@ -1,30 +1,71 @@
 # Cue
 
-Cue is a realtime cue engine for AI-assisted performances, presentations, live
-meetings, and interactive spaces.
+Cue is a notification system for agents.
 
-It answers one question:
+It watches continuous streams from the real world, decides whether something
+meaningful happened, and wakes the right model, agent, or tool with the right
+context.
+
+Most AI systems are request/response:
 
 ```text
-Something meaningful just happened live. Should the system act, or pass?
+user asks -> model answers
 ```
 
-Cue listens to live signals, turns them into observations, wakes a model on
-configured cues, shows the model the relevant context and currently eligible
-tools, then records the model's decision.
+Cue is for live systems:
 
 ```text
-live signal
+world changes -> Cue decides whether intelligence should wake
+```
+
+It answers a small set of hard questions:
+
+```text
+Did something meaningful happen?
+Should an agent wake, or should the system pass?
+Which agent/tool should wake?
+What context should it receive?
+Did the last action work?
+```
+
+That makes Cue useful for voice agents, live creative systems, workshops,
+clinics, classrooms, meetings, studios, smart spaces, and other IRL settings
+where the important event is often not a typed prompt.
+
+Cue listens to live signals, turns them into observations, applies cue policies,
+shows a model the relevant context and currently eligible tools, then records
+the model's decision.
+
+```text
+continuous stream
   -> observation
-  -> cue fires
-  -> model sees state + eligible tools
-  -> model calls a tool or observe.pass
-  -> host app performs the action
+  -> cue policy
+  -> context packet
+  -> agent/model/tool
+  -> action or observe.pass
+  -> recording + evals
 ```
 
-Cue sits underneath voice agents and live interfaces. It can wake a voice agent,
-control visuals, update a presenter display, trigger stage cues, or affirm that
-the current state should hold.
+`observe.pass` is first-class. Most events are not notifications. Cue's value is
+catching the important moments while avoiding dumb wakeups.
+
+Etherea is the flagship proof of the system: a live AI video agent built on Cue.
+It keeps Cue close to the hardest version of the problem: speech, silence,
+generated video, timing, restraint, and visual feedback all unfolding at once.
+
+```text
+Cue decides when intelligence should wake.
+Etherea shows why that matters.
+```
+
+## What Cue Does Well
+
+- Summons voice or tool agents only when the situation warrants it.
+- Primes agents with recent context so they do not enter cold.
+- Lets live systems hold state instead of reacting to every fragment.
+- Combines transcript, visual, audio, sensor, and app signals in one decision loop.
+- Records decisions so realtime behavior can be replayed, evaluated, and improved.
+- Separates providers from policy, so creative logic can survive infrastructure changes.
 
 ## Provider Slots
 
@@ -35,7 +76,7 @@ transcriptionProvider
   audio -> transcript.segment observations
 
 vlmProvider
-  images/video/world state -> vision.description or vision.frame observations
+  images/video/world state -> vision.description and signal.value observations
 
 llmProvider
   Cue state + cue + eligible tools -> tool call or observe.pass
@@ -49,8 +90,28 @@ eligible at that moment.
 You can use the built-in providers, wrap another API, or send observations to
 Cue yourself over HTTP or WebSocket. Today Cue includes
 `deepgramTranscriptionProvider`, `voxtermTranscriptionProvider`, and
-`CerebrasLLMProvider`; VLMs are wired through the custom provider slot until a
-specific VLM adapter is added.
+`CerebrasLLMProvider`. The server package also includes `moondreamVLMProvider`
+for live frame descriptions and probe-driven vision signals.
+
+Frame providers sit one layer before the VLM provider. A `FrameProvider` gets
+pixels from Scope, RTMP, a browser canvas, webcam, saved video, or another video
+backend, then forwards sampled frames to `/sessions/:id/vlm`. Scope is the
+first included frame provider because Etherea uses Scope/LongLive for live video
+generation.
+
+```text
+FrameProvider
+  -> VLM websocket
+  -> vlmProvider
+  -> vision.description or signal.value
+  -> cue policy
+  -> program
+```
+
+That gives vision the same shape as transcript. For example, a Moondream probe
+can ask "is there a dog visible?" once per second, emit
+`vision.dog_present = 0.92`, and let `SignalThresholdCue` wake a program on the
+rising edge.
 
 Live providers can also emit lifecycle observations. For example, Deepgram and
 VoxTerm can emit `transcription.stream_idle` when their streams remain open and
@@ -171,6 +232,27 @@ The built-in server routes are:
 /sessions/:id/ws             generic realtime observation websocket
 ```
 
+## Etherea And Agent Notifications
+
+Etherea is the live-video agent built closest to Cue. It listens to speech,
+silence, generated frames, prior prompt actions, and runtime signals, then
+decides when to update the realtime video prompt and when to pass.
+
+That makes Etherea a concrete version of the broader Cue pattern:
+
+```text
+IRL stream
+  -> observation
+  -> significance check
+  -> wake the right agent/tool
+  -> pass if the moment should hold
+```
+
+In a customer-support room, the woken agent might be an escalation voice agent.
+In a workshop, it might be a repair assistant. In Etherea, it is the visual
+prompt agent. The same core question remains: should intelligence enter this
+moment?
+
 ## The Pieces
 
 **Observation**
@@ -211,6 +293,7 @@ new WordCountCue(30)
 new IntervalCue(10)
 new IdleCue()
 new SignalThresholdCue("audio.energy", 0.45)
+new SignalThresholdCue("vision.dog_present", 0.7, { mode: "rising_edge" })
 ```
 
 Older `Heartbeat` and `Hook` class names remain as compatibility aliases. New
@@ -354,7 +437,10 @@ redundancy:
     "transcriptMaxSegments": 6,
     "priorPromptCount": 4,
     "temperature": 0.65,
-    "updatePolicy": "Be responsive to concrete visual nouns. Pass on repeated refinements. Act when speech changes subject, motion, lighting, mood, palette, or camera."
+    "updatePolicy": "Act only on stable semantic turns, then pass through repeated development of the same motif.",
+    "minimumTranscriptSegmentsBeforeFirstPrompt": 7,
+    "minimumTranscriptSegmentsBetweenPrompts": 4,
+    "allowIdleDrift": false
   }
 }
 ```
@@ -546,10 +632,20 @@ Cue -> speech intent + decision history + eligible tools
 Playground -> replay, state inspection, action inspection
 ```
 
-In the Etherea config, `IdleCue` is drift. When the transcription stream is
-idle, Cue reuses the same source speech intent that produced the previous video
-prompt and shows the model the updated prompt history. Silence becomes a
-continuation cue for the same spoken intent.
+In the Etherea config, `IdleCue` defaults to pass. Silence is still an
+observation, but autonomous drift is disabled unless the runtime profile
+explicitly sets `allowIdleDrift: true`.
+
+Optional live vision feedback:
+
+```bash
+CUE_VLM_PROVIDER=moondream MOONDREAM_API_KEY=... pnpm run playground:etherea
+pnpm run etherea:video-feedback -- --session=demo --source=scope --fps=1
+```
+
+Moondream probes can emit `signal.value` observations that wake Cue programs.
+For example, configure `vision.dog_present` and add a `signal_threshold` cue
+when a visual event should summon an agent.
 
 The but-coach demo is intentionally small. It is an end-to-end runtime fixture
 for the mic-to-transcription-to-tool-call path.
@@ -619,8 +715,8 @@ examples/playground
   Browser test bench for any Cue server config with a staticDir.
 
 examples/etherea-prompt
-  Etherea-style Cue server config for realtime video prompt control, served
-  through the playground.
+  Etherea's Cue server config for realtime video prompt control, evals,
+  autoresearch, Scope frame feedback, and Moondream effect/probe checks.
 
 examples/voxterm-live
   Local VoxTerm transcript watcher. Run VoxTerm separately, then connect a Cue
@@ -709,17 +805,19 @@ full pattern breakdown.
 
 ## Install
 
-Cue is pinned to Node `24.15.0` and pnpm `10.18.3` via `.nvmrc`,
+Cue is pinned to Node `24.15.0` and pnpm `10.33.2` via `.nvmrc`,
 `.node-version`, and the root `package.json` version metadata.
 
 ```bash
 nvm install
 nvm use
-npm install --global pnpm@10.18.3
+npm install --global pnpm@10.33.2
 pnpm install
 pnpm test
 pnpm run build
 ```
+
+If you do not use `nvm`, install any Node `24.15.0` runtime and pnpm `10.33.2`.
 
 ## Project Shape
 
