@@ -93,6 +93,15 @@ Cue yourself over HTTP or WebSocket. Today Cue includes
 `CerebrasLLMProvider`. The server package also includes `moondreamVLMProvider`
 for live frame descriptions and probe-driven vision signals.
 
+Native apps that stream PCM audio into Cue can configure Deepgram's websocket
+query parameters through the server config. The Etherea preset reads:
+
+```bash
+CUE_TRANSCRIPTION_ENCODING=linear16
+CUE_TRANSCRIPTION_SAMPLE_RATE=48000
+CUE_TRANSCRIPTION_CHANNELS=1
+```
+
 Frame providers sit one layer before the VLM provider. A `FrameProvider` gets
 pixels from Scope, RTMP, a browser canvas, webcam, saved video, or another video
 backend, then forwards sampled frames to `/sessions/:id/vlm`. Scope is the
@@ -230,7 +239,12 @@ The built-in server routes are:
 /sessions/:id/vlm            frame/world-state websocket handled by vlmProvider
 /sessions/:id/observations   direct observation ingest
 /sessions/:id/ws             generic realtime observation websocket
+/sessions/:id/events         passive state/transcript/action/prompt event stream
 ```
+
+Apps that want to observe Cue should subscribe to `/sessions/:id/events`. Apps
+that want to influence Cue should send observations through `/observations`,
+`/ws`, `/transcription`, or `/vlm`.
 
 ## Etherea And Agent Notifications
 
@@ -360,7 +374,7 @@ pnpm run playground:etherea
 Smoke-test the MCP adapter in another process:
 
 ```bash
-npm --silent run mcp:etherea
+pnpm run mcp:etherea
 ```
 
 The MCP adapter connects to `CUE_SERVER_URL` and defaults to
@@ -383,8 +397,8 @@ For MCP clients that spawn stdio servers, use:
 {
   "mcpServers": {
     "cue": {
-      "command": "npm",
-      "args": ["--silent", "run", "mcp:etherea"],
+      "command": "pnpm",
+      "args": ["run", "mcp:etherea"],
       "cwd": "/path/to/cue",
       "env": {
         "CUE_SERVER_URL": "http://localhost:8792",
@@ -544,7 +558,8 @@ What happens:
 ## Running As A Server
 
 Cue can also run as a standalone process. Your app sends observations over HTTP
-or WebSocket and receives tool-result actions.
+or WebSocket, then subscribes to the event stream for state, transcript,
+prompt, action, vision, and signal updates.
 
 ```bash
 pnpm run server -- examples/realtime-video/server.config.ts
@@ -585,6 +600,17 @@ ws://localhost:8790/sessions/demo/ws
   }
 }
 ```
+
+Client apps can subscribe to Cue without sending observations:
+
+```text
+ws://localhost:8790/sessions/demo/events
+```
+
+The event stream sends `ready`, `state.snapshot`, `observation`, `transcript`,
+`actions`, `action`, `prompt`, `vision.description`, and `signal` messages.
+This is the surface Easel-like apps should use when they need Cue's realtime
+transcript, current prompt, and metadata.
 
 Runtime boundary:
 
