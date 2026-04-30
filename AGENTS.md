@@ -85,12 +85,108 @@ packages/<package>/src/
 packages/core/src/application/cue-harness.ts
 packages/core/src/modules/attention/transcript-attention-window.ts
 packages/core/src/modules/tools/tool-registry.ts
+packages/core/src/modules/evaluation/beat-policy-evaluator.ts
+packages/core/src/modules/evaluation/action-quality-evaluator.ts
 packages/core/src/shared/types/cue-protocol.types.ts
 packages/server/src/application/cue-server.ts
 packages/server/src/application/cue-server.cli.ts
 packages/server/src/infrastructure/transcription/voxterm/voxterm-transcription-provider.ts
+packages/server/src/infrastructure/vlm/moondream/moondream-vlm-provider.ts
+packages/server/src/infrastructure/vlm/video-feedback/video-feedback-bridge.ts
 packages/mcp/src/application/cue-mcp.cli.ts
 ```
+
+## Current Cue runtime surfaces
+
+Cue is a runtime that external apps can connect to. The playground is a reference/debug client, not the required host.
+
+The server exposes these session surfaces:
+
+```text
+GET   /sessions/:id/agent          machine-readable manifest for agents and clients
+GET   /sessions/:id/state          session state, runtime config, tools, traces
+PATCH /sessions/:id/runtime        patch runtime cues and config-specific controls
+POST  /sessions/:id/observations   direct observation ingest
+WS    /sessions/:id/ws             generic realtime observation websocket
+WS    /sessions/:id/events         passive event subscription websocket
+WS    /sessions/:id/transcription  provider-specific transcription input websocket
+WS    /sessions/:id/vlm            frame/world-state websocket handled by the VLM provider
+```
+
+`/sessions/:id/events` is the client-app subscription channel. It sends `ready`, `state.snapshot`, `observation`, `transcript`, `actions`, `action`, `prompt`, `vision.description`, and `signal` messages. It is intentionally passive; clients may send `ping` and receive `pong`, but observations should go through `/observations`, `/ws`, `/transcription`, or `/vlm`.
+
+Native client apps such as Easel should usually:
+
+1. Discover capabilities with `/sessions/:id/agent`.
+2. Subscribe to `/sessions/:id/events` for transcript, prompt, action, vision, and signal updates.
+3. Send audio to `/sessions/:id/transcription` when Cue owns transcription.
+4. Send frames or world-state to `/sessions/:id/vlm` when Cue owns vision.
+5. Execute only the actions they explicitly own.
+
+Do not make the playground the orchestration dependency for other apps. If a desktop app needs Cue automatically, prefer launching or connecting to the headless Cue server as a local sidecar, shared daemon, or remote runtime.
+
+## Current provider capabilities
+
+Cue has three main provider slots:
+
+- `LLMProvider`: model-selected decisions and tool calls.
+- `TranscriptionProvider`: live transcript ingestion through `/sessions/:id/transcription`.
+- `VLMProvider`: image/frame/world-state ingestion through `/sessions/:id/vlm`.
+
+Current server provider examples include:
+
+- Deepgram transcription through `deepgramTranscriptionProvider`.
+- VoxTerm transcription through `voxtermTranscriptionProvider`.
+- Moondream vision through `moondreamVLMProvider`.
+- Frame feedback through `video-feedback-bridge.ts`.
+
+Deepgram can be configured for native PCM clients with:
+
+```bash
+CUE_TRANSCRIPTION_ENCODING=linear16
+CUE_TRANSCRIPTION_SAMPLE_RATE=48000
+CUE_TRANSCRIPTION_CHANNELS=1
+```
+
+Moondream VLM responses become `vision.description` observations. Moondream probes can also emit `signal.value` observations so visual conditions can wake Cue programs the same way transcript cues do.
+
+## Etherea, evals, and autoresearch
+
+Etherea currently lives as a Cue configuration, prompt/action policy, and eval suite under `examples/etherea-prompt/`. Treat Etherea as the show/persona and Cue as the perception, timing, prompting, evaluation, and action runtime beneath it.
+
+Important Etherea files:
+
+```text
+examples/etherea-prompt/server.config.ts
+examples/etherea-prompt/prompts.ts
+examples/etherea-prompt/program.md
+examples/etherea-prompt/poem-eval.ts
+examples/etherea-prompt/story-eval.ts
+examples/etherea-prompt/action-quality-eval.ts
+examples/etherea-prompt/longlive-wan-action-quality.ts
+examples/etherea-prompt/longlive-scope-render-eval.ts
+examples/etherea-prompt/moondream-effect-eval.ts
+examples/etherea-prompt/autoresearch.ts
+examples/etherea-prompt/scope-frame-provider.ts
+examples/etherea-prompt/video-feedback.ts
+```
+
+Useful commands:
+
+```bash
+pnpm playground:etherea
+pnpm eval:poem
+pnpm eval:stories
+pnpm eval:action-quality
+pnpm eval:longlive-render
+pnpm eval:moondream-effects
+pnpm autoresearch:etherea
+pnpm etherea:video-feedback
+```
+
+The current eval stack includes beat policy, decision windows, responsiveness, LongLive/Wan action quality, Scope/LongLive render checks, and optional Moondream effect/adherence scoring. When adding eval fixtures, keep arbitrary text intake separate from policy changes: freeze the text, create or review the beat/action expectations, then run the relevant evals before tuning the prompt.
+
+`observe.pass` is first-class. Good behavior is not "trigger every time"; it is responsive action when a person would feel unheard if Cue passed, and deliberate pass behavior when the stream does not call for a new action.
 
 ## Naming conventions
 
