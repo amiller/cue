@@ -1,10 +1,11 @@
 # Cue
 
-Cue is a notification system for agents.
+Cue is a silent realtime harness for agents you communicate with through the
+world.
 
 It watches continuous streams from the real world, decides whether something
-meaningful happened, and wakes the right model, agent, or tool with the right
-context.
+meaningful happened, and either wakes the right model, agent, or tool with the
+right context, emits a structured action, or explicitly chooses `observe.pass`.
 
 Most AI systems are request/response:
 
@@ -12,10 +13,11 @@ Most AI systems are request/response:
 user asks -> model answers
 ```
 
-Cue is for live systems:
+Cue is for live systems where the agent should listen and act without talking
+back:
 
 ```text
-world changes -> Cue decides whether intelligence should wake
+world changes -> Cue decides whether attention or action is warranted
 ```
 
 It answers a small set of hard questions:

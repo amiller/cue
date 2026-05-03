@@ -8,6 +8,7 @@ export * from "./modules/prompting/prompt-assembler.js";
 export * from "./modules/prompting/action-boundary-prompt.js";
 export * from "./modules/cues/heartbeat-cue-policies.js";
 export * from "./modules/cues/text-and-speaker-cue-policies.js";
+export * from "./modules/cues/cue-policy-config.js";
 export * from "./modules/triggers/program-triggers.js";
 export * from "./modules/tools/tool-registry.js";
 export * from "./modules/evaluation/observation-replay.js";

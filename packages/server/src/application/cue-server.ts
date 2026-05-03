@@ -1,9 +1,21 @@
 import { createReadStream } from "node:fs";
-import { appendFile, mkdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import http, { IncomingMessage, ServerResponse } from "node:http";
-import { dirname, extname, join, resolve, sep } from "node:path";
+import { extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
+import {
+  buildPromptEventFromAction,
+  buildSessionObservationEvents
+} from "../infrastructure/events/cue-session-events.js";
+import {
+  CueOutputProviderRuntime,
+  configuredOutputs
+} from "../infrastructure/output/cue-output-provider-runtime.js";
+import {
+  CueRecordingWriter,
+  type CueRecordingConfig
+} from "../infrastructure/recording/cue-recording-writer.js";
 import {
   connectVoxTermTranscription,
   type VoxTermTranscriptionProvider,
@@ -11,32 +23,19 @@ import {
 } from "../infrastructure/transcription/voxterm/voxterm-transcription-provider.js";
 import {
   Action,
+  buildCuePoliciesFromConfig,
+  buildHeartbeatPoliciesFromConfig,
+  buildHookPoliciesFromConfig,
   type CuePolicy,
   CueHarness,
   HarnessResult,
-  type HeartbeatPolicy,
-  IdleCue,
-  IntervalCue,
-  KeywordHeartbeat,
-  KeywordHook,
-  ManualHeartbeat,
-  ObservationCountHeartbeat,
   JsonObject,
   LLMProvider,
   Observation,
-  PunctuationHeartbeat,
-  SignalThresholdHeartbeat,
-  SilenceHeartbeat,
-  SpeakerChangedHook,
-  SpeakerTurnHook,
-  SpeakerWordHook,
-  TextCue,
-  TimeHeartbeat,
   type ToolSpec,
   TranscriptWord,
-  WordCountHeartbeat,
-  WordHook,
-  type HookPolicy,
+  isHeartbeatPolicy,
+  isHookPolicy,
   now,
   transcriptObservation,
   transcriptionStreamObservation,
@@ -81,6 +80,7 @@ export interface CueServerConfig {
 }
 
 export type OrchestraServerConfig = CueServerConfig;
+export type { CueRecordingConfig } from "../infrastructure/recording/cue-recording-writer.js";
 
 export type TranscriptionProvider =
   | DeepgramTranscriptionProvider
@@ -218,22 +218,6 @@ export interface CueServerOptions {
 
 export type OrchestraServerOptions = CueServerOptions;
 
-export interface CueRecordingConfig {
-  enabled?: boolean;
-  dir?: string;
-  observations?: boolean;
-  decisions?: boolean;
-  actions?: boolean;
-}
-
-interface NormalizedRecordingConfig {
-  enabled: boolean;
-  dir: string;
-  observations: boolean;
-  decisions: boolean;
-  actions: boolean;
-}
-
 interface RouteMatch {
   sessionId: string;
   route:
@@ -264,11 +248,18 @@ export class CueServer {
   private readonly eventClients = new Map<string, Set<WebSocket>>();
   private readonly server: http.Server;
   private readonly wss = new WebSocketServer({ noServer: true });
-  private readonly recording: NormalizedRecordingConfig;
-  private recordingQueue: Promise<void> = Promise.resolve();
+  private readonly outputRuntime: CueOutputProviderRuntime;
+  private readonly recording: CueRecordingWriter;
+  private latestSessionId: string | undefined = process.env.CUE_DEFAULT_SESSION_ID;
 
   constructor(private readonly options: CueServerOptions) {
-    this.recording = normalizeRecordingConfig(options.config.recording);
+    this.outputRuntime = new CueOutputProviderRuntime({
+      outputs: options.config.outputs,
+      outputProviders: options.config.outputProviders,
+      onAction: options.config.onAction,
+      sendEvent: (sessionId, message) => this.broadcastSessionEvent(sessionId, message)
+    });
+    this.recording = new CueRecordingWriter(options.config.recording);
     this.server = http.createServer((request, response) => {
       this.handleHttp(request, response).catch((error) => {
         this.writeJson(response, 500, { error: String(error?.message ?? error) });
@@ -313,7 +304,7 @@ export class CueServer {
   }
 
   async close(): Promise<void> {
-    await this.recordingQueue.catch(() => undefined);
+    await this.recording.waitForIdle();
     return new Promise((resolveClose, reject) => {
       this.wss.close();
       this.server.close((error) => {
@@ -356,7 +347,7 @@ export class CueServer {
         sessionId: match.sessionId,
         state: harness.state.snapshot(),
         runtime: await this.runtimeSummary(match.sessionId, harness),
-        recording: this.recordingSummary(match.sessionId),
+        recording: this.recording.summary(match.sessionId),
         programs: harness.programs.map((program) => ({
           name: program.name,
           allowedTools: program.allowedTools ?? null,
@@ -389,6 +380,7 @@ export class CueServer {
 
     if ((request.method === "PATCH" || request.method === "POST") && match.route === "runtime") {
       const harness = await this.session(match.sessionId);
+      this.markSessionActive(match.sessionId);
       const rawBody = await readJson(request);
       const body = objectRecord(rawBody);
       if (!body) {
@@ -446,7 +438,9 @@ export class CueServer {
         if (latestPrompt) {
           this.sendWebSocketJson(ws, latestPrompt);
         }
-        await this.sendAvailableOutputs(sessionId, ws);
+        await this.outputRuntime.sendAvailableOutputs(sessionId, (message) =>
+          this.sendWebSocketJson(ws, message)
+        );
       })
       .catch((error) => {
         this.sendWebSocketJson(ws, { type: "error", error: String(error?.message ?? error) });
@@ -857,15 +851,21 @@ export class CueServer {
     observations: Observation[],
     transport: "http" | "websocket"
   ): Promise<HarnessResult[]> {
+    this.markSessionActive(sessionId);
     const harness = await this.session(sessionId);
     const results: HarnessResult[] = [];
     for (const observation of observations) {
-      await this.recordObservation(sessionId, observation, transport);
+      await this.recording.recordObservation(sessionId, observation, transport);
       const traceStart = harness.state.decisionHistory.trace.length;
       const result = await harness.ingest(observation);
       results.push(result);
-      await this.recordHarnessResult(sessionId, result, transport, traceStart);
-      await this.emitActions(sessionId, result, transport);
+      await this.recording.recordHarnessResult({
+        sessionId,
+        result,
+        transport,
+        traces: harness.state.decisionHistory.trace.slice(traceStart)
+      });
+      await this.outputRuntime.emitActions(sessionId, result, transport);
       this.broadcastEventObservation(sessionId, harness, observation, result);
     }
     return results;
@@ -877,63 +877,13 @@ export class CueServer {
     observation: Observation,
     result: HarnessResult
   ): void {
-    this.broadcastSessionEvent(sessionId, {
-      type: "observation",
+    for (const event of buildSessionObservationEvents({
       sessionId,
-      observation: observation as unknown as JsonObject
-    });
-
-    if (observation.type === "transcript.segment") {
-      const speaker =
-        typeof observation.payload.speaker === "string" ? observation.payload.speaker : undefined;
-      this.broadcastSessionEvent(sessionId, {
-        type: "transcript",
-        sessionId,
-        text: String(observation.payload.text ?? ""),
-        isFinal: Boolean(observation.payload.isFinal ?? true),
-        ...(speaker ? { speaker } : {}),
-        timestamp: observation.timestamp,
-        fullTranscript: harness.state.transcriptText({ maxChars: 4000 })
-      });
-    }
-
-    const actions = result.toolResults.flatMap((toolResult) => toolResult.actions);
-    if (actions.length > 0) {
-      this.broadcastSessionEvent(sessionId, {
-        type: "actions",
-        sessionId,
-        actions: actions as unknown as JsonObject[]
-      });
-      for (const action of actions) {
-        this.broadcastSessionEvent(sessionId, {
-          type: "action",
-          sessionId,
-          action: action as unknown as JsonObject
-        });
-        const promptEvent = promptEventFromAction(sessionId, action);
-        if (promptEvent) {
-          this.broadcastSessionEvent(sessionId, promptEvent);
-        }
-      }
-    }
-
-    if (observation.type === "vision.description") {
-      this.broadcastSessionEvent(sessionId, {
-        type: "vision.description",
-        sessionId,
-        text: String(observation.payload.text ?? ""),
-        timestamp: observation.timestamp
-      });
-    }
-
-    if (observation.type === "signal.value" && typeof observation.payload.name === "string") {
-      this.broadcastSessionEvent(sessionId, {
-        type: "signal",
-        sessionId,
-        name: observation.payload.name,
-        value: observation.payload.value ?? null,
-        timestamp: observation.timestamp
-      });
+      observation,
+      result,
+      fullTranscript: harness.state.transcriptText({ maxChars: 4000 })
+    })) {
+      this.broadcastSessionEvent(sessionId, event);
     }
   }
 
@@ -945,176 +895,23 @@ export class CueServer {
     }
   }
 
-  private async sendAvailableOutputs(sessionId: string, ws: WebSocket): Promise<void> {
-    for (const event of await this.availableOutputEvents(sessionId)) {
-      this.sendWebSocketJson(ws, event);
-    }
-  }
-
-  private async broadcastAvailableOutputs(sessionId: string): Promise<void> {
-    for (const event of await this.availableOutputEvents(sessionId)) {
-      this.broadcastSessionEvent(sessionId, event);
-    }
-  }
-
-  private async availableOutputEvents(sessionId: string): Promise<JsonObject[]> {
-    const events: JsonObject[] = [];
-    const dynamicOutputs: CueOutputAvailability[] = [];
-    for (const provider of this.options.config.outputProviders ?? []) {
-      if (!provider.available) continue;
-      const outputs = await provider.available({
-        sessionId,
-        sendEvent: (message) => this.broadcastOutputProviderEvent(sessionId, message)
-      });
-      dynamicOutputs.push(...outputs);
-    }
-
-    const dynamicOutputIds = new Set(dynamicOutputs.map((output) => output.id));
-    for (const output of configuredOutputs(this.options.config)) {
-      if (!dynamicOutputIds.has(output.id)) events.push(outputAvailableEvent(sessionId, output));
-    }
-
-    for (const output of dynamicOutputs) {
-      events.push(outputAvailableEvent(sessionId, output));
-      const sourceEvent = sourceAvailableEvent(sessionId, output);
-      if (sourceEvent) events.push(sourceEvent);
-    }
-    return events;
-  }
-
-  private broadcastOutputProviderEvent(sessionId: string, message: JsonObject): void {
-    this.broadcastSessionEvent(sessionId, {
-      sessionId,
-      ...message
-    });
-  }
-
   private latestPromptEvent(sessionId: string, harness: CueHarness): JsonObject | undefined {
     const recent = harness.state.decisionHistory.recent({ maxItems: 50, includePassSpans: false });
     for (let index = recent.length - 1; index >= 0; index -= 1) {
       const item = recent[index];
       if (item?.kind !== "tool_call") continue;
       for (const action of item.result.actions) {
-        const event = promptEventFromAction(sessionId, action);
+        const event = buildPromptEventFromAction(sessionId, action);
         if (event) return event;
       }
     }
-    return undefined;
-  }
-
-  private async emitActions(
-    sessionId: string,
-    result: HarnessResult,
-    transport: "http" | "websocket"
-  ): Promise<void> {
-    let outputProviderHandled = false;
-    for (const toolResult of result.toolResults) {
-      for (const action of toolResult.actions) {
-        for (const provider of this.options.config.outputProviders ?? []) {
-          if (!provider.handleAction || !outputProviderHandlesAction(provider, action)) continue;
-          outputProviderHandled = true;
-          await provider.handleAction(action, {
-            sessionId,
-            result,
-            transport,
-            sendEvent: (message) => this.broadcastOutputProviderEvent(sessionId, message)
-          });
-        }
-        await this.options.config.onAction?.(action, { sessionId, result, transport });
-      }
-    }
-    if (outputProviderHandled) {
-      await this.broadcastAvailableOutputs(sessionId);
-    }
-  }
-
-  private async recordObservation(
-    sessionId: string,
-    observation: Observation,
-    transport: "http" | "websocket"
-  ): Promise<void> {
-    if (!this.recording.enabled || !this.recording.observations) return;
-    await this.appendRecording(sessionId, "observations", {
-      recordedAt: now(),
+    const recordedPromptAction = this.recording.latestRecordedAction(
       sessionId,
-      transport,
-      observation
-    });
-  }
-
-  private async recordHarnessResult(
-    sessionId: string,
-    result: HarnessResult,
-    transport: "http" | "websocket",
-    traceStart: number
-  ): Promise<void> {
-    if (!this.recording.enabled) return;
-
-    if (this.recording.decisions) {
-      const newTraces = result.sessionId
-        ? (await this.session(sessionId)).state.decisionHistory.trace.slice(traceStart)
-        : [];
-      for (const trace of newTraces) {
-        await this.appendRecording(sessionId, "decisions", {
-          recordedAt: now(),
-          sessionId,
-          transport,
-          trace
-        });
-      }
-    }
-
-    if (this.recording.actions) {
-      for (const toolResult of result.toolResults) {
-        for (const action of toolResult.actions) {
-          await this.appendRecording(sessionId, "actions", {
-            recordedAt: now(),
-            sessionId,
-            transport,
-            tool: toolResult.tool,
-            callId: toolResult.callId,
-            status: toolResult.status,
-            action
-          });
-        }
-      }
-    }
-  }
-
-  private async appendRecording(
-    sessionId: string,
-    stream: "observations" | "decisions" | "actions",
-    record: unknown
-  ): Promise<void> {
-    const filePath = this.recordingFile(sessionId, stream);
-    const line = `${JSON.stringify(record)}\n`;
-    const write = this.recordingQueue
-      .catch(() => undefined)
-      .then(async () => {
-        await mkdir(dirname(filePath), { recursive: true });
-        await appendFile(filePath, line, "utf8");
-      });
-    this.recordingQueue = write;
-    await write;
-  }
-
-  private recordingFile(sessionId: string, stream: "observations" | "decisions" | "actions"): string {
-    return join(this.recording.dir, safePathSegment(sessionId), `${stream}.jsonl`);
-  }
-
-  private recordingSummary(sessionId: string): JsonObject {
-    return {
-      enabled: this.recording.enabled,
-      dir: this.recording.enabled ? this.recording.dir : null,
-      sessionDir: this.recording.enabled
-        ? join(this.recording.dir, safePathSegment(sessionId))
-        : null,
-      streams: {
-        observations: this.recording.observations,
-        decisions: this.recording.decisions,
-        actions: this.recording.actions
-      }
-    };
+      (action) => Boolean(buildPromptEventFromAction(sessionId, action))
+    );
+    return recordedPromptAction
+      ? buildPromptEventFromAction(sessionId, recordedPromptAction)
+      : undefined;
   }
 
   private async runtimeSummary(sessionId: string, harness: CueHarness): Promise<JsonObject> {
@@ -1125,7 +922,7 @@ export class CueServer {
 
   private async agentManifest(sessionId: string, harness: CueHarness): Promise<JsonObject> {
     const runtime = await this.runtimeSummary(sessionId, harness);
-    const recording = this.recordingSummary(sessionId);
+    const recording = this.recording.summary(sessionId);
     const custom = await this.options.config.agentManifest?.({
       sessionId,
       harness,
@@ -1191,7 +988,7 @@ export class CueServer {
       },
       runtime,
       recording,
-      outputs: configuredOutputs(this.options.config) as unknown as JsonObject[],
+      outputs: this.outputRuntime.configuredOutputs() as unknown as JsonObject[],
       outputProviders: summarizeOutputProviders(this.options.config.outputProviders),
       providers: runtime.providers ?? {},
       programs: harness.programs.map((program) => ({
@@ -1231,9 +1028,22 @@ export class CueServer {
     );
     if (!match) return undefined;
     return {
-      sessionId: decodeURIComponent(match[1] ?? ""),
+      sessionId: this.resolveSessionId(decodeURIComponent(match[1] ?? "")),
       route: match[2] as RouteMatch["route"]
     };
+  }
+
+  private resolveSessionId(sessionId: string): string {
+    const normalized = sessionId.trim();
+    if (isCurrentSessionAlias(normalized)) {
+      return this.latestSessionId ?? process.env.CUE_DEFAULT_SESSION_ID ?? "demo";
+    }
+    return normalized || "demo";
+  }
+
+  private markSessionActive(sessionId: string): void {
+    if (!sessionId || isCurrentSessionAlias(sessionId)) return;
+    this.latestSessionId = sessionId;
   }
 
   private writeJson(response: ServerResponse, status: number, body: unknown): void {
@@ -1352,6 +1162,10 @@ function baseRuntimeSummary(harness: CueHarness, config: CueServerConfig): JsonO
 
 function sessionPath(sessionId: string, route: RouteMatch["route"]): string {
   return `/sessions/${encodeURIComponent(sessionId)}/${route}`;
+}
+
+function isCurrentSessionAlias(sessionId: string): boolean {
+  return /^(current|latest|_current|_latest)$/i.test(sessionId.trim());
 }
 
 function observationSchema(): JsonObject {
@@ -1517,41 +1331,6 @@ function cueTypeCatalog(): JsonObject {
   };
 }
 
-function normalizeRecordingConfig(config: boolean | CueRecordingConfig | undefined): NormalizedRecordingConfig {
-  if (config === true) {
-    return {
-      enabled: true,
-      dir: resolve(".cue/runs"),
-      observations: true,
-      decisions: true,
-      actions: true
-    };
-  }
-  if (!config) {
-    return {
-      enabled: false,
-      dir: resolve(".cue/runs"),
-      observations: false,
-      decisions: false,
-      actions: false
-    };
-  }
-
-  const enabled = config.enabled ?? true;
-  return {
-    enabled,
-    dir: resolve(config.dir ?? ".cue/runs"),
-    observations: config.observations ?? true,
-    decisions: config.decisions ?? true,
-    actions: config.actions ?? true
-  };
-}
-
-function safePathSegment(value: string): string {
-  const safe = value.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
-  return safe.slice(0, 128) || "session";
-}
-
 function configureHarnessRuntime(harness: CueHarness, body: unknown): void {
   const config = objectRecord(body);
   if (!config) {
@@ -1562,12 +1341,7 @@ function configureHarnessRuntime(harness: CueHarness, body: unknown): void {
     if (!Array.isArray(config.cues)) {
       throw new Error("Runtime config 'cues' must be an array.");
     }
-    const cues = config.cues
-      .map((item) => buildCuePolicy(objectRecord(item)))
-      .filter((policy): policy is CuePolicy => Boolean(policy));
-    harness.cues.splice(0, harness.cues.length, ...cues);
-    harness.heartbeats.splice(0, harness.heartbeats.length, ...cues.filter(isHeartbeatPolicy));
-    harness.hooks.splice(0, harness.hooks.length, ...cues.filter(isHookPolicy));
+    replaceHarnessCues(harness, buildCuePoliciesFromConfig(config.cues));
     return;
   }
 
@@ -1577,147 +1351,22 @@ function configureHarnessRuntime(harness: CueHarness, body: unknown): void {
       if (!Array.isArray(config.heartbeats)) {
         throw new Error("Runtime config 'heartbeats' must be an array.");
       }
-      legacyCues.push(
-        ...config.heartbeats
-          .map((item) => buildHeartbeatPolicy(objectRecord(item)))
-          .filter((policy): policy is HeartbeatPolicy => Boolean(policy))
-      );
+      legacyCues.push(...buildHeartbeatPoliciesFromConfig(config.heartbeats));
     }
     if ("hooks" in config) {
       if (!Array.isArray(config.hooks)) {
         throw new Error("Runtime config 'hooks' must be an array.");
       }
-      legacyCues.push(
-        ...config.hooks
-          .map((item) => buildHookPolicy(objectRecord(item)))
-          .filter((policy): policy is HookPolicy => Boolean(policy))
-      );
+      legacyCues.push(...buildHookPoliciesFromConfig(config.hooks));
     }
-    harness.cues.splice(0, harness.cues.length, ...legacyCues);
-    harness.heartbeats.splice(0, harness.heartbeats.length, ...legacyCues.filter(isHeartbeatPolicy));
-    harness.hooks.splice(0, harness.hooks.length, ...legacyCues.filter(isHookPolicy));
+    replaceHarnessCues(harness, legacyCues);
   }
 }
 
-function buildCuePolicy(config: Record<string, unknown> | undefined): CuePolicy | undefined {
-  if (!config || config.enabled === false) return undefined;
-  const type = policyType(config);
-
-  switch (type) {
-    case "punctuation":
-    case "word_count":
-    case "interval":
-    case "idle":
-    case "time":
-    case "silence":
-    case "observation_count":
-    case "signal_threshold":
-    case "manual":
-      return buildHeartbeatPolicy(config);
-    case "text":
-    case "word":
-    case "keyword":
-    case "speaker_changed":
-    case "speaker_turn":
-    case "speaker_word":
-      return buildHookPolicy(config);
-    default:
-      throw new Error(`Unknown cue type: ${type}`);
-  }
-}
-
-function buildHeartbeatPolicy(config: Record<string, unknown> | undefined): HeartbeatPolicy | undefined {
-  if (!config || config.enabled === false) return undefined;
-  const type = policyType(config);
-
-  switch (type) {
-    case "punctuation":
-      return new PunctuationHeartbeat(regExpValue(config.pattern) ?? undefined);
-    case "word_count":
-      return new WordCountHeartbeat(positiveNumber(config.threshold, 24), {
-        finalOnly: booleanValue(config.finalOnly)
-      });
-    case "interval":
-      return new IntervalCue(positiveNumber(config.intervalSeconds ?? config.seconds, 12));
-    case "idle":
-      return new IdleCue(stringValue(config.observationType) ?? undefined);
-    case "time":
-      return new TimeHeartbeat(positiveNumber(config.intervalSeconds, 12));
-    case "silence":
-      return new SilenceHeartbeat(positiveNumber(config.silenceSeconds, 2.5));
-    case "keyword":
-      return new KeywordHeartbeat(stringList(config.keywords), {
-        caseSensitive: booleanValue(config.caseSensitive),
-        cooldownSeconds: nonNegativeNumber(config.cooldownSeconds)
-      });
-    case "observation_count":
-      return new ObservationCountHeartbeat(
-        positiveNumber(config.count, 1),
-        stringValue(config.observationType)
-      );
-    case "signal_threshold":
-      return new SignalThresholdHeartbeat(
-        stringValue(config.signalName) ?? stringValue(config.name) ?? "signal",
-        numberValue(config.threshold) ?? 1,
-        {
-          direction: config.direction === "below" ? "below" : "above",
-          cooldownSeconds: nonNegativeNumber(config.cooldownSeconds),
-          mode: config.mode === "rising_edge" ? "rising_edge" : "level"
-        }
-      );
-    case "manual":
-      return new ManualHeartbeat(config.fireOnEveryObservation !== false);
-    default:
-      throw new Error(`Unknown heartbeat type: ${type}`);
-  }
-}
-
-function buildHookPolicy(config: Record<string, unknown> | undefined): HookPolicy | undefined {
-  if (!config || config.enabled === false) return undefined;
-  const type = policyType(config);
-  const options = {
-    caseSensitive: booleanValue(config.caseSensitive),
-    cooldownSeconds: nonNegativeNumber(config.cooldownSeconds),
-    observationType: stringValue(config.observationType)
-  };
-
-  switch (type) {
-    case "text":
-      return new TextCue(stringList(config.patterns ?? config.text, ["cue"]), options);
-    case "word":
-      return new WordHook(stringList(config.words, ["cue"]), {
-        ...options,
-        speaker: stringValue(config.speaker)
-      });
-    case "keyword":
-      return new KeywordHook(stringList(config.keywords), options);
-    case "speaker_changed":
-      return new SpeakerChangedHook();
-    case "speaker_turn":
-      return new SpeakerTurnHook({
-        speaker: stringValue(config.speaker)
-      });
-    case "speaker_word": {
-      const speaker = stringValue(config.speaker);
-      if (!speaker) {
-        throw new Error("speaker_word hook requires a speaker.");
-      }
-      return new SpeakerWordHook(stringList(config.words, ["cue"]), {
-        ...options,
-        speaker
-      });
-    }
-    default:
-      throw new Error(`Unknown hook type: ${type}`);
-  }
-}
-
-function isHeartbeatPolicy(policy: CuePolicy): policy is HeartbeatPolicy {
-  return typeof (policy as HeartbeatPolicy).maybeFire === "function";
-}
-
-function isHookPolicy(policy: CuePolicy): policy is HookPolicy {
-  return typeof (policy as HookPolicy).maybeTrigger === "function";
+function replaceHarnessCues(harness: CueHarness, cues: CuePolicy[]): void {
+  harness.cues.splice(0, harness.cues.length, ...cues);
+  harness.heartbeats.splice(0, harness.heartbeats.length, ...cues.filter(isHeartbeatPolicy));
+  harness.hooks.splice(0, harness.hooks.length, ...cues.filter(isHookPolicy));
 }
 
 function summarizeTranscriptionProvider(provider: TranscriptionProvider | undefined): JsonObject {
@@ -1768,52 +1417,6 @@ function summarizeOutputProviders(providers: CueOutputProvider[] | undefined): J
     parameters: (provider.parameters ?? {}) as unknown as JsonObject,
     actions: (provider.actions ?? {}) as unknown as JsonObject
   }));
-}
-
-function configuredOutputs(config: CueServerConfig): CueOutputDefinition[] {
-  const outputs: CueOutputDefinition[] = [];
-  const seen = new Set<string>();
-  const add = (output: CueOutputDefinition): void => {
-    if (!output.id || seen.has(output.id)) return;
-    seen.add(output.id);
-    outputs.push(output);
-  };
-
-  for (const output of config.outputs ?? []) add(output);
-  for (const provider of config.outputProviders ?? []) {
-    for (const output of provider.outputs ?? []) add(output);
-  }
-  return outputs;
-}
-
-function outputAvailableEvent(sessionId: string, output: CueOutputAvailability): JsonObject {
-  return {
-    type: "output.available",
-    sessionId,
-    output: output as unknown as JsonObject
-  };
-}
-
-function sourceAvailableEvent(sessionId: string, output: CueOutputAvailability): JsonObject | undefined {
-  if (output.kind !== "video") return undefined;
-  const url = typeof output.url === "string" ? output.url : undefined;
-  if (!url) return undefined;
-  return {
-    type: "source.available",
-    sessionId,
-    sourceId: output.id,
-    kind: output.kind,
-    label: output.label ?? output.id,
-    provider: output.provider ?? null,
-    transport: output.transport ?? null,
-    url,
-    output: output as unknown as JsonObject
-  };
-}
-
-function outputProviderHandlesAction(provider: CueOutputProvider, action: Action): boolean {
-  if (!provider.actions) return true;
-  return Object.prototype.hasOwnProperty.call(provider.actions, action.type);
 }
 
 function summarizePolicy(policy: unknown): JsonObject {
@@ -1880,70 +1483,6 @@ function objectRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
-}
-
-function promptEventFromAction(sessionId: string, action: Action): JsonObject | undefined {
-  const payload = objectRecord(action.payload);
-  if (!payload) return undefined;
-  const prompt = payload?.prompt;
-  if (typeof prompt !== "string" || prompt.trim().length === 0) return undefined;
-  return {
-    type: "prompt",
-    sessionId,
-    actionType: action.type,
-    prompt,
-    reset: payload.reset === true,
-    payload: payload as JsonObject
-  };
-}
-
-function policyType(config: Record<string, unknown>): string {
-  const type = stringValue(config.type) ?? stringValue(config.kind) ?? stringValue(config.name);
-  if (!type) {
-    throw new Error("Runtime policy requires a type.");
-  }
-  return type;
-}
-
-function booleanValue(value: unknown): boolean | undefined {
-  return typeof value === "boolean" ? value : undefined;
-}
-
-function positiveNumber(value: unknown, fallback: number): number {
-  const number = numberValue(value);
-  return number !== undefined && number > 0 ? number : fallback;
-}
-
-function nonNegativeNumber(value: unknown): number | undefined {
-  const number = numberValue(value);
-  return number !== undefined && number >= 0 ? number : undefined;
-}
-
-function stringList(value: unknown, fallback: string[] = []): string[] {
-  if (Array.isArray(value)) {
-    const values = value
-      .map((item) => (typeof item === "string" ? item.trim() : ""))
-      .filter(Boolean);
-    return values.length ? values : fallback;
-  }
-  if (typeof value === "string") {
-    const values = value
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-    return values.length ? values : fallback;
-  }
-  return fallback;
-}
-
-function regExpValue(value: unknown): RegExp | undefined {
-  if (value instanceof RegExp) return value;
-  if (typeof value !== "string" || !value.trim()) return undefined;
-  try {
-    return new RegExp(value);
-  } catch {
-    return undefined;
-  }
 }
 
 function normalizeObservationRequest(body: unknown): Observation[] {
