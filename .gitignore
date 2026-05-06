@@ -4,6 +4,9 @@ dist/
 .env
 .env.*
 !.env.example
+.cue/*.log
+.cue/*.pid
+.cue/mediamtx-*.yml
 .cue/runs/
 .cue/evals/
 .cue/autoresearch/
