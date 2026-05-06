@@ -1,24 +1,24 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   type AssemblyContext,
+  type ActivationPolicy,
   CerebrasLLMProvider,
   type ContextBlock,
   CueHarness,
   type DecisionHistoryItem,
-  IdleCue,
-  IntervalCue,
   type JsonObject,
-  PunctuationCue,
   MappedActionTool,
   PromptAssembler,
   Triggers,
   type ToolContext,
   type ToolEligibility,
-  WordCountCue,
+  buildCuePoliciesFromConfig,
   buildTranscriptAttentionWindow,
   renderTranscriptAttention
 } from "@cue/core";
 import {
+  type CueOutputDefinition,
   deepgramTranscriptionProvider,
   moondreamVLMProvider,
   type MoondreamVisionProbe,
@@ -32,13 +32,22 @@ import {
   ethereaUserTemplateForCue
 } from "./prompts.js";
 
-const TOOL_NAME = "video.update_realtime_prompt";
+const CREATE_SCENE_TOOL_NAME = "video.create_scene";
+const UPDATE_SCENE_TOOL_NAME = "video.update_scene";
+const LEGACY_TOOL_NAME = "video.update_realtime_prompt";
+const PROMPT_TOOL_NAMES = [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME] as const;
+const PROMPT_HISTORY_TOOL_NAMES = [
+  CREATE_SCENE_TOOL_NAME,
+  UPDATE_SCENE_TOOL_NAME,
+  LEGACY_TOOL_NAME
+];
 const ACTION_TYPE = "video.update_prompt";
+const workflowManifest = readWorkflowManifest(resolve("etherea.cue"));
 
-const idleTimeoutSeconds = Number(process.env.CUE_TRANSCRIPTION_IDLE_SECONDS ?? 45);
-const wordCount = Number(process.env.CUE_WORD_COUNT ?? 24);
-const intervalSeconds = Number(process.env.CUE_INTERVAL_SECONDS ?? 12);
-const systemPrompt = ethereaSystemPromptForCue(TOOL_NAME);
+const systemPrompt = ethereaSystemPromptForCue({
+  createSceneTool: CREATE_SCENE_TOOL_NAME,
+  updateSceneTool: UPDATE_SCENE_TOOL_NAME
+});
 const ethereaVLMProvider = createEthereaVLMProvider();
 
 interface EthereaRuntimeProfile {
@@ -55,44 +64,38 @@ interface EthereaRuntimeProfile {
   driftDirective: string;
   minimumTranscriptSegmentsBeforeFirstPrompt: number;
   minimumTranscriptSegmentsBetweenPrompts: number;
+  shortLineMinimumTranscriptSegmentsBetweenPrompts: number;
   allowIdleDrift: boolean;
 }
 
 const DEFAULT_PROFILE: EthereaRuntimeProfile = {
-  temperature: Number(process.env.CEREBRAS_TEMPERATURE ?? 0.1),
-  maxCompletionTokens: Number(process.env.CUE_MAX_COMPLETION_TOKENS ?? 400),
-  transcriptWindowSeconds: 75,
-  transcriptMaxSegments: 8,
-  transcriptRecentSeconds: 4,
-  transcriptFallbackMaxChars: 2600,
-  priorPromptCount: 3,
-  includeVisionFeedback: true,
-  includeRuntimeSignals: true,
-  updatePolicy:
-    [
-      "Use beat-level judgment across poems, stories, and conversation.",
-      "Pass on establishing travel/context, buildup, repetition, rhetorical restatement, logistics, and line-by-line continuation.",
-      "Act only when recent speech creates a durable visual anchor: a new setting or subject that should carry several following moments, or a same-world beat refresh that materially changes the camera target.",
-      "Do not wait past the first explicit material state that completes a stable anchor from recent speech, such as locked, opened, revealed, trapped, released, free, or transformed.",
-      "Same-world refreshes should be selective: threshold objects, sensory material details, reveals, transformations, reversals, resolution shifts, or embodied visual details. Do not act on every vivid line.",
-      "After acting, pass until the transcript adds a meaningfully new beat; do not keep polishing the same anchor.",
-      "In dense abstract speech, wait longer between prompt updates unless a distinct material anchor arrives. Stories may update closer together only when a new object, place, reveal, transformation, or resolution changes the camera target.",
-      "When acting, preserve 2-4 central source anchors verbatim in the prompt text when safe. If you use a synonym or symbol, keep the original source word too. Do not rename the source's key nouns, state words, or anchor domain into only neighboring imagery.",
-      "Set reset=true for a hard cut to a new scene or fundamentally different focal world. After the first prompt, use reset=false for same-world refreshes, refinement, release, unlocks, freedom beats, recognition, or resolution."
-    ].join(" "),
-  driftDirective: [
-    "[DRIFT CUE]",
-    "No new speech has arrived.",
-    "Call observe.pass unless runtime configuration explicitly enables autonomous drift.",
-    "Do not treat the idle observation itself as new visual content."
-  ].join("\n"),
-  minimumTranscriptSegmentsBeforeFirstPrompt: Number(
-    process.env.CUE_MIN_SEGMENTS_BEFORE_FIRST_PROMPT ?? 1
-  ),
-  minimumTranscriptSegmentsBetweenPrompts: Number(
-    process.env.CUE_MIN_SEGMENTS_BETWEEN_PROMPTS ?? 2
-  ),
-  allowIdleDrift: process.env.CUE_ALLOW_IDLE_DRIFT === "true"
+  temperature:
+    numberFromEnv("CEREBRAS_TEMPERATURE") ??
+    manifestProfileNumber("temperature", 0.1),
+  maxCompletionTokens:
+    numberFromEnv("CUE_MAX_COMPLETION_TOKENS") ??
+    manifestProfileNumber("maxCompletionTokens", 400),
+  transcriptWindowSeconds: manifestProfileNumber("transcriptWindowSeconds", 75),
+  transcriptMaxSegments: manifestProfileNumber("transcriptMaxSegments", 8),
+  transcriptRecentSeconds: manifestProfileNumber("transcriptRecentSeconds", 4),
+  transcriptFallbackMaxChars: manifestProfileNumber("transcriptFallbackMaxChars", 2600),
+  priorPromptCount: manifestProfileNumber("priorPromptCount", 3),
+  includeVisionFeedback: manifestProfileBoolean("includeVisionFeedback", true),
+  includeRuntimeSignals: manifestProfileBoolean("includeRuntimeSignals", true),
+  updatePolicy: manifestProfileText("updatePolicy", ""),
+  driftDirective: manifestProfileText("driftDirective", ""),
+  minimumTranscriptSegmentsBeforeFirstPrompt:
+    numberFromEnv("CUE_MIN_SEGMENTS_BEFORE_FIRST_PROMPT") ??
+    manifestProfileNumber("minimumTranscriptSegmentsBeforeFirstPrompt", 1),
+  minimumTranscriptSegmentsBetweenPrompts:
+    numberFromEnv("CUE_MIN_SEGMENTS_BETWEEN_PROMPTS") ??
+    manifestProfileNumber("minimumTranscriptSegmentsBetweenPrompts", 0),
+  shortLineMinimumTranscriptSegmentsBetweenPrompts:
+    numberFromEnv("CUE_SHORT_LINE_MIN_SEGMENTS_BETWEEN_PROMPTS") ??
+    manifestProfileNumber("shortLineMinimumTranscriptSegmentsBetweenPrompts", 0),
+  allowIdleDrift:
+    process.env.CUE_ALLOW_IDLE_DRIFT === "true" ||
+    manifestProfileBoolean("allowIdleDrift", false)
 };
 
 const profiles = new Map<string, EthereaRuntimeProfile>();
@@ -169,7 +172,15 @@ const ETHEREA_PROFILE_SCHEMA: JsonObject = {
       type: "integer",
       minimum: 0,
       maximum: 100,
-      description: "Minimum final transcript segments between prompt actions."
+      description:
+        "Deprecated no-op retained for old profiles. Coalescing and model policy now control pass/action cadence."
+    },
+    shortLineMinimumTranscriptSegmentsBetweenPrompts: {
+      type: "integer",
+      minimum: 0,
+      maximum: 100,
+      description:
+        "Deprecated no-op retained for old profiles. Short-line recital spacing should be handled by prompt policy or eval profiles, not hidden eligibility."
     },
     allowIdleDrift: {
       type: "boolean",
@@ -191,7 +202,7 @@ const assembler = new PromptAssembler({
 
 const llmProvider = new CerebrasLLMProvider({
   apiKey: process.env.CEREBRAS_API_KEY,
-  model: process.env.CEREBRAS_MODEL ?? "qwen-3-235b-a22b-instruct-2507",
+  model: manifestLlmEnvDefaultString("model", "qwen-3-235b-a22b-instruct-2507"),
   system: systemPrompt,
   buildUserPrompt(args) {
     const assembly = assembler.assemble({
@@ -207,17 +218,46 @@ const llmProvider = new CerebrasLLMProvider({
   }
 });
 
-function realtimeVideoPromptTool(): MappedActionTool {
-  return new MappedActionTool({
-    name: TOOL_NAME,
+function createScenePromptTool(): MappedActionTool {
+  return realtimeVideoPromptTool({
+    name: CREATE_SCENE_TOOL_NAME,
+    reset: true,
     description: [
-      "Set the next prompt for the active LongLive realtime video model.",
+      "Create a new LongLive realtime video scene.",
+      "Use this for the first prompt, an explicit reset/switch/show request, or a fundamentally different subject, setting, or focal world.",
+      "This tool always maps to reset=true. Ignore prior scene elements unless the transcript explicitly asks to preserve them."
+    ]
+  });
+}
+
+function updateScenePromptTool(): MappedActionTool {
+  return realtimeVideoPromptTool({
+    name: UPDATE_SCENE_TOOL_NAME,
+    reset: false,
+    description: [
+      "Update the current LongLive realtime video scene without a hard cut.",
+      "Use this for continuity, refinement, release, unlocks, recognition, color, lighting, mood, and gradual evolution inside the current visual world.",
+      "This tool always maps to reset=false. It is unavailable before the first scene has been created."
+    ],
+    requireExistingPrompt: true
+  });
+}
+
+function realtimeVideoPromptTool(options: {
+  name: string;
+  reset: boolean;
+  description: string[];
+  requireExistingPrompt?: boolean;
+}): MappedActionTool {
+  return new MappedActionTool({
+    name: options.name,
+    description: [
+      ...options.description,
       "Use this only for a stable semantic turn that should anchor several following moments.",
       "Do not use this merely because recent speech contains a visual noun, poetic metaphor, repetition, or small refinement.",
       "Do not use this for idle drift unless the runtime profile explicitly enables idle drift.",
       "Do not use this for ambient conversation, logistics, provider discussion, unclear speech, or line-by-line continuation of the same motif.",
-      "The prompt must be 60-100 words of natural prose describing one continuous video scene, not keyword tags.",
-      "Set reset=true only for a hard cut, explicit reset, or fundamentally new subject. After the first prompt, use reset=false for continuity, refinement, unlocks, release, freedom beats, recognition, color, lighting, mood, and gradual evolution."
+      "The prompt must be 60-100 words of natural prose describing one continuous video scene, not keyword tags."
     ].join(" "),
     inputSchema: {
       type: "object",
@@ -226,11 +266,6 @@ function realtimeVideoPromptTool(): MappedActionTool {
           type: "string",
           description:
             "Complete LongLive video prompt, 60-100 words of natural language prose. The prompt text itself must preserve 2-4 central source anchors from the transcript when they carry the scene. If the source anchor is a paired phrase such as 'X of Y' or 'X from Y', keep both important terms. If you use a metaphor or synonym, keep the original source terms in the prose too. Do not leave anchors only in rationale. Do not quote transcript phrases, do not ask for language artifacts, and avoid prompt terms like words, text, letters, writing, script, inscription, readable, or legible. Do not use workaround phrases like 'not as words'; describe the positive visual form directly. Verify the prompt field itself contains the chosen anchors before calling this tool."
-        },
-        reset: {
-          type: "boolean",
-          description:
-            "True for the first prompt in a session and for CUT TO: new scene. Use false for continuity, refinement, beat refreshes, and release within the current visual world."
         },
         rationale: {
           type: "string",
@@ -242,20 +277,29 @@ function realtimeVideoPromptTool(): MappedActionTool {
           description: "Optional short follow-up phrases a speaker could say next."
         }
       },
-      required: ["prompt", "reset"]
+      required: ["prompt"]
     },
     cooldownSeconds: Number(process.env.CUE_PROMPT_COOLDOWN_SECONDS ?? 0),
-    eligibility: ethereaPromptEligibility,
+    eligibility: (context) => {
+      const eligibility = ethereaPromptEligibility(context);
+      if (!eligibility.eligible) return eligibility;
+      if (options.requireExistingPrompt && !latestPromptDecision(context)) {
+        return {
+          eligible: false,
+          reason: "create a scene before using continuity updates"
+        };
+      }
+      return eligibility;
+    },
     mapper: (call, context) => {
       const sourceTranscript = sourceTranscriptForContext(context);
-      const reset = latestPromptDecision(context) ? call.arguments.reset : true;
 
       return [
         {
           type: ACTION_TYPE,
           payload: {
             prompt: call.arguments.prompt,
-            reset,
+            reset: options.reset,
             rationale: call.arguments.rationale ?? null,
             suggestions: normalizeSuggestions(call.arguments.suggestions),
             source: context.cue?.name === "idle" ? "cue:drift" : "cue",
@@ -270,52 +314,35 @@ function realtimeVideoPromptTool(): MappedActionTool {
 }
 
 export default {
-  port: 8792,
+  port: manifestServerNumber("port", 8792),
   staticDir: resolve("examples/playground/public"),
-  outputs: [
-    {
-      id: "transcript",
-      kind: "text",
-      label: "Transcript",
-      event: "transcript"
-    },
-    {
-      id: "current_prompt",
-      kind: "text",
-      label: "Current Prompt",
-      event: "prompt"
-    },
-    {
-      id: "etherea_video",
-      kind: "video",
-      label: "Etherea Video",
-      provider: "scope.longlive",
-      transport: "whep"
-    }
-  ],
+  workflowManifest,
+  outputs: manifestOutputs(),
   outputProviders: [
     scopeLongLiveOutputProvider({
-      outputId: "etherea_video",
-      label: "Etherea Video",
-      scopeUrl: process.env.CUE_SCOPE_URL ?? process.env.SCOPE_URL,
-      whepUrl: process.env.CUE_SCOPE_WHEP_URL ?? process.env.SCOPE_WHEP_URL,
-      rtmpUrl: process.env.CUE_RTMP_URL ?? process.env.RTMP_URL,
-      pipelineId: process.env.CUE_SCOPE_PIPELINE_ID ?? "longlive",
-      streamPath: process.env.CUE_SCOPE_STREAM_PATH ?? "longlive",
-      width: numberFromEnv("CUE_SCOPE_WIDTH") ?? 832,
-      height: numberFromEnv("CUE_SCOPE_HEIGHT") ?? 480,
+      outputId: manifestScopeOutputProviderString("outputId", "etherea_video"),
+      label: manifestOutputLabel("etherea_video", "Etherea Video"),
+      scopeUrl: manifestEnvString("scopeUrlEnv") ?? process.env.SCOPE_URL,
+      whepUrl: manifestEnvString("whepUrlEnv") ?? process.env.SCOPE_WHEP_URL,
+      rtmpUrl: manifestEnvString("rtmpUrlEnv") ?? process.env.RTMP_URL,
+      pipelineId: manifestEnvDefaultString("pipelineId", "longlive"),
+      streamPath: manifestEnvDefaultString("streamPath", "longlive"),
+      width: numberFromEnv("CUE_SCOPE_WIDTH") ?? manifestScopeSize("width", 832),
+      height: numberFromEnv("CUE_SCOPE_HEIGHT") ?? manifestScopeSize("height", 480),
       dryRun: process.env.CUE_SCOPE_DRY_RUN === "true"
     })
   ],
   recording: {
-    enabled: process.env.CUE_RECORDING_ENABLED !== "false",
-    dir: process.env.CUE_RECORDING_DIR ?? ".cue/runs"
+    enabled:
+      process.env.CUE_RECORDING_ENABLED !== "false" &&
+      manifestRecordingBoolean("enabledByDefault", true),
+    dir: process.env.CUE_RECORDING_DIR ?? manifestRecordingString("dir", ".cue/runs")
   },
   llmProvider,
   transcriptionProvider: deepgramTranscriptionProvider({
     apiKey: process.env.DEEPGRAM_API_KEY,
-    model: process.env.DEEPGRAM_MODEL ?? "nova-3",
-    language: process.env.DEEPGRAM_LANGUAGE ?? "en-US",
+    model: manifestTranscriptionEnvDefaultString("model", "nova-3"),
+    language: manifestTranscriptionEnvDefaultString("language", "en-US"),
     encoding: process.env.CUE_TRANSCRIPTION_ENCODING,
     sampleRate: numberFromEnv("CUE_TRANSCRIPTION_SAMPLE_RATE"),
     channels: numberFromEnv("CUE_TRANSCRIPTION_CHANNELS"),
@@ -326,60 +353,38 @@ export default {
     endpointing: Number(process.env.DEEPGRAM_ENDPOINTING_MS ?? 250),
     utteranceEndMs: Number(process.env.DEEPGRAM_UTTERANCE_END_MS ?? 1000),
     ingestInterim: process.env.CUE_INGEST_INTERIM === "true",
-    idleTimeoutSeconds,
-    idleRepeatSeconds: idleTimeoutSeconds
+    idleTimeoutSeconds: manifestTranscriptionEnvDefaultNumber(
+      "idleTimeoutSeconds",
+      45
+    ),
+    idleRepeatSeconds: manifestTranscriptionEnvDefaultNumber(
+      "idleTimeoutSeconds",
+      45
+    )
   }),
   ...(ethereaVLMProvider ? { vlmProvider: ethereaVLMProvider } : {}),
   createHarness({ sessionId, llmProvider }) {
     profileFor(sessionId);
+    const program = manifestPromptProgram();
+    const triggerNames = programTriggerNames(program, [
+      "punctuation",
+      "word_count",
+      "interval",
+      "idle"
+    ]);
     return new CueHarness({
       sessionId,
-      cues: [
-        new PunctuationCue(),
-        new WordCountCue(wordCount),
-        new IntervalCue(intervalSeconds),
-        new IdleCue()
-      ],
+      cues: buildCuePoliciesFromConfig(manifestCueConfigs()),
       programs: [
         {
-          name: "etherea-prompt-engine",
+          name: stringFrom(program.name) ?? "etherea-prompt-engine",
           llmProvider,
-          allowedTools: [TOOL_NAME],
-          activationPolicy: {
-            mode: "coalesce",
-            scope: "observation",
-            priority: [
-              "text",
-              "word",
-              "keyword",
-              "speaker_word",
-              "speaker_changed",
-              "speaker_turn",
-              "signal_threshold",
-              "punctuation",
-              "word_count",
-              "interval",
-              "idle"
-            ]
-          },
-          triggers: [
-            Triggers.onCue(
-              "punctuation",
-              "word_count",
-              "interval",
-              "idle",
-              "text",
-              "word",
-              "keyword",
-              "speaker_changed",
-              "speaker_turn",
-              "speaker_word",
-              "signal_threshold"
-            )
-          ]
+          allowedTools: manifestAllowedTools(program, [...PROMPT_TOOL_NAMES]),
+          activationPolicy: manifestActivationPolicy(program),
+          triggers: [Triggers.onCue(...triggerNames)]
         }
       ],
-      tools: [realtimeVideoPromptTool()]
+      tools: [createScenePromptTool(), updateScenePromptTool()]
     });
   },
   onAction(action, context) {
@@ -398,7 +403,8 @@ export default {
           updatePolicy:
             "Act only on stable semantic turns, then pass through repeated development of the same motif.",
           minimumTranscriptSegmentsBeforeFirstPrompt: 7,
-          minimumTranscriptSegmentsBetweenPrompts: 4,
+          minimumTranscriptSegmentsBetweenPrompts: 0,
+          shortLineMinimumTranscriptSegmentsBetweenPrompts: 0,
           allowIdleDrift: false
         }
       }
@@ -415,8 +421,9 @@ export default {
   agentManifest() {
     return {
       ethereaPromptEngine: {
-        tool: TOOL_NAME,
+        tools: [...PROMPT_TOOL_NAMES],
         action: ACTION_TYPE,
+        defaultPrompt: ETHEREA_DEFAULT_PROMPT,
         profileSchema: ETHEREA_PROFILE_SCHEMA,
         tuningGuidance: [
           "Lower transcriptWindowSeconds and transcriptMaxSegments when prompts feel stale or over-contextual.",
@@ -429,6 +436,188 @@ export default {
   }
 } satisfies CueServerConfig;
 
+function manifestServerNumber(key: string, fallback: number): number {
+  return numberFrom(
+    recordFrom(recordFrom(workflowManifest.runtime)?.server)?.[key]
+  ) ?? fallback;
+}
+
+function manifestRecordingString(key: string, fallback: string): string {
+  return stringFrom(recordFrom(recordFrom(workflowManifest.runtime)?.recording)?.[key]) ?? fallback;
+}
+
+function manifestRecordingBoolean(key: string, fallback: boolean): boolean {
+  const value = recordFrom(recordFrom(workflowManifest.runtime)?.recording)?.[key];
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function manifestProfileNumber(key: string, fallback: number): number {
+  return numberFrom(manifestProfileDefaults()[key]) ?? fallback;
+}
+
+function manifestProfileBoolean(key: string, fallback: boolean): boolean {
+  const value = manifestProfileDefaults()[key];
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function manifestProfileText(key: string, fallback: string): string {
+  return textFrom(manifestProfileDefaults()[key]) ?? fallback;
+}
+
+function manifestProfileDefaults(): Record<string, unknown> {
+  return recordFrom(recordFrom(workflowManifest.runtimeProfile)?.defaults) ?? {};
+}
+
+function manifestOutputs(): CueOutputDefinition[] {
+  return arrayFrom(workflowManifest.outputs)
+    .map((item) => recordFrom(item))
+    .filter((item): item is Record<string, unknown> => Boolean(item))
+    .map((item) => ({
+      id: stringFrom(item.id) ?? "",
+      kind: stringFrom(item.kind) ?? "unknown",
+      label: stringFrom(item.label),
+      provider: stringFrom(item.provider),
+      event: stringFrom(item.event),
+      source: stringFrom(item.source),
+      transport: stringFrom(item.transport),
+      url: stringFrom(item.url),
+      metadata: recordFrom(item.metadata) as JsonObject | undefined
+    }))
+    .filter((output) => Boolean(output.id));
+}
+
+function manifestOutputLabel(outputId: string, fallback: string): string {
+  const output = arrayFrom(workflowManifest.outputs)
+    .map((item) => recordFrom(item))
+    .find((item) => stringFrom(item?.id) === outputId);
+  return stringFrom(output?.label) ?? fallback;
+}
+
+function manifestCueConfigs(): unknown[] {
+  return arrayFrom(workflowManifest.cues).map((item) => {
+    const cue = recordFrom(item);
+    if (!cue) return item;
+    const type = stringFrom(cue.type);
+    const next = { ...cue };
+    if (type === "word_count" && numberFromEnv("CUE_WORD_COUNT") !== undefined) {
+      next.threshold = numberFromEnv("CUE_WORD_COUNT");
+    }
+    if (type === "interval" && numberFromEnv("CUE_INTERVAL_SECONDS") !== undefined) {
+      next.intervalSeconds = numberFromEnv("CUE_INTERVAL_SECONDS");
+    }
+    return next;
+  });
+}
+
+function manifestPromptProgram(): Record<string, unknown> {
+  const programs = arrayFrom(workflowManifest.programs)
+    .map((item) => recordFrom(item))
+    .filter((item): item is Record<string, unknown> => Boolean(item));
+  return (
+    programs.find((program) => stringFrom(program.name) === "etherea-prompt-engine") ??
+    programs[0] ??
+    {}
+  );
+}
+
+function manifestAllowedTools(
+  program: Record<string, unknown>,
+  fallback: string[]
+): string[] {
+  const names = stringArray(program.allowedTools);
+  const normalized = names.flatMap((name) =>
+    name === LEGACY_TOOL_NAME ? [...PROMPT_TOOL_NAMES] : [name]
+  );
+  return normalized.length > 0 ? [...new Set(normalized)] : fallback;
+}
+
+function manifestActivationPolicy(program: Record<string, unknown>): ActivationPolicy {
+  const configured = recordFrom(program.activationPolicy);
+  if (!configured) return "coalesce";
+  const mode = configured.mode === "each" ? "each" : "coalesce";
+  const scope = configured.scope === "observation" ? "observation" : undefined;
+  const priority = stringArray(configured.priority);
+  return {
+    mode,
+    ...(scope ? { scope } : {}),
+    ...(priority.length ? { priority } : {})
+  };
+}
+
+function programTriggerNames(
+  program: Record<string, unknown>,
+  fallback: string[]
+): [string, ...string[]] {
+  const names = stringArray(program.triggers);
+  const resolved = names.length ? names : fallback;
+  return resolved.length ? [resolved[0] as string, ...resolved.slice(1)] : ["manual"];
+}
+
+function manifestLlmEnvDefaultString(key: string, fallback: string): string {
+  return envDefaultString(recordFrom(recordFrom(workflowManifest.providers)?.llm)?.[key], fallback);
+}
+
+function manifestTranscriptionEnvDefaultString(key: string, fallback: string): string {
+  return envDefaultString(
+    recordFrom(recordFrom(workflowManifest.providers)?.transcription)?.[key],
+    fallback
+  );
+}
+
+function manifestTranscriptionEnvDefaultNumber(key: string, fallback: number): number {
+  return envDefaultNumber(
+    recordFrom(recordFrom(workflowManifest.providers)?.transcription)?.[key],
+    fallback
+  );
+}
+
+function manifestVisionEnvDefaultString(key: string, fallback: string): string {
+  return envDefaultString(recordFrom(recordFrom(workflowManifest.providers)?.vision)?.[key], fallback);
+}
+
+function manifestScopeOutputProviderString(key: string, fallback: string): string {
+  return stringFrom(manifestScopeOutputProvider()[key]) ?? fallback;
+}
+
+function manifestEnvString(key: string): string | undefined {
+  const envName = stringFrom(manifestScopeOutputProvider()[key]);
+  return envName ? process.env[envName] : undefined;
+}
+
+function manifestEnvDefaultString(key: string, fallback: string): string {
+  return envDefaultString(manifestScopeOutputProvider()[key], fallback);
+}
+
+function manifestScopeSize(key: string, fallback: number): number {
+  return numberFrom(recordFrom(manifestScopeOutputProvider().defaultSize)?.[key]) ?? fallback;
+}
+
+function manifestScopeOutputProvider(): Record<string, unknown> {
+  const outputProviders = arrayFrom(recordFrom(workflowManifest.providers)?.outputProviders)
+    .map((item) => recordFrom(item))
+    .filter((item): item is Record<string, unknown> => Boolean(item));
+  return (
+    outputProviders.find((provider) => stringFrom(provider.type) === "scopeLongLiveOutputProvider") ??
+    outputProviders.find((provider) => stringFrom(provider.id) === "scope.longlive") ??
+    {}
+  );
+}
+
+function envDefaultString(value: unknown, fallback: string): string {
+  const spec = recordFrom(value);
+  if (!spec) return stringFrom(value) ?? fallback;
+  const envName = stringFrom(spec.env);
+  return (envName ? process.env[envName] : undefined) ?? stringFrom(spec.default) ?? fallback;
+}
+
+function envDefaultNumber(value: unknown, fallback: number): number {
+  const spec = recordFrom(value);
+  if (!spec) return numberFrom(value) ?? fallback;
+  const envName = stringFrom(spec.env);
+  const envValue = envName ? numberFromEnv(envName) : undefined;
+  return envValue ?? numberFrom(spec.default) ?? fallback;
+}
+
 function createEthereaVLMProvider() {
   const provider = process.env.CUE_VLM_PROVIDER?.toLowerCase();
   if (provider !== "moondream" && process.env.CUE_ENABLE_MOONDREAM_VLM !== "true") {
@@ -437,8 +626,8 @@ function createEthereaVLMProvider() {
 
   return moondreamVLMProvider({
     apiKey: process.env.MOONDREAM_API_KEY,
-    baseUrl: process.env.CUE_MOONDREAM_BASE_URL,
-    model: process.env.CUE_MOONDREAM_MODEL,
+    baseUrl: manifestVisionEnvDefaultString("baseUrl", "https://api.moondream.ai/v1"),
+    model: manifestVisionEnvDefaultString("model", "moondream3-preview"),
     probes: ethereaMoondreamVisionProbes(),
     describeFrames: process.env.CUE_MOONDREAM_DESCRIBE_FRAMES !== "false",
     question:
@@ -504,6 +693,8 @@ function profileJson(profile: EthereaRuntimeProfile): JsonObject {
     minimumTranscriptSegmentsBeforeFirstPrompt:
       profile.minimumTranscriptSegmentsBeforeFirstPrompt,
     minimumTranscriptSegmentsBetweenPrompts: profile.minimumTranscriptSegmentsBetweenPrompts,
+    shortLineMinimumTranscriptSegmentsBetweenPrompts:
+      profile.shortLineMinimumTranscriptSegmentsBetweenPrompts,
     allowIdleDrift: profile.allowIdleDrift
   };
 }
@@ -525,10 +716,35 @@ function patchProfile(sessionId: string, rawPatch: unknown): EthereaRuntimeProfi
   setString(next, patch, "driftDirective", 2000);
   setInteger(next, patch, "minimumTranscriptSegmentsBeforeFirstPrompt", 0, 100);
   setInteger(next, patch, "minimumTranscriptSegmentsBetweenPrompts", 0, 100);
+  setInteger(next, patch, "shortLineMinimumTranscriptSegmentsBetweenPrompts", 0, 100);
   setBoolean(next, patch, "allowIdleDrift");
 
   profiles.set(sessionId, next);
   return next;
+}
+
+function recordFrom(value: unknown): Record<string, unknown> | undefined {
+  return isRecord(value) ? value : undefined;
+}
+
+function arrayFrom(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === "string" ? item.trim() : ""))
+    .filter(Boolean);
+}
+
+function textFrom(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    const lines = value.filter((item): item is string => typeof item === "string");
+    return lines.length ? lines.join(" ") : undefined;
+  }
+  return undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -597,6 +813,14 @@ function setString<K extends keyof EthereaRuntimeProfile>(
   }
 }
 
+function readWorkflowManifest(path: string): JsonObject {
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  if (!isRecord(parsed)) {
+    throw new Error(`Workflow manifest must be a JSON object: ${path}`);
+  }
+  return parsed as JsonObject;
+}
+
 function ethereaPromptData(context: AssemblyContext): Record<string, unknown> {
   const profile = profileFor(context.sessionId);
   const mode = context.cue?.name === "idle" ? "drift" : "live";
@@ -658,54 +882,6 @@ function ethereaPromptEligibility(context: ToolContext): ToolEligibility {
   }
 
   const transcriptSegments = context.state.transcriptSegments;
-  if (isEarlyEstablishingTravelContext(transcriptSegments)) {
-    return {
-      eligible: false,
-      reason: "waiting for a durable visual anchor beyond establishing travel or weather context"
-    };
-  }
-
-  const latestTranscriptText = transcriptSegments.at(-1)?.text ?? "";
-  if (isRhetoricalUnderstandingCheck(latestTranscriptText)) {
-    return {
-      eligible: false,
-      reason: "rhetorical listener-understanding check is not a new visual beat"
-    };
-  }
-  if (isNarrativeRationalization(latestTranscriptText)) {
-    return {
-      eligible: false,
-      reason: "narrative rationalization is not a new visual beat"
-    };
-  }
-  if (isCessationOnlyHold(latestTranscriptText)) {
-    return {
-      eligible: false,
-      reason: "cessation-only hold should preserve the current visual beat"
-    };
-  }
-  if (isNameOrWordAudioCue(latestTranscriptText)) {
-    return {
-      eligible: false,
-      reason: "name or word audio cue is a poor direct visual prompt target"
-    };
-  }
-  if (isReplayedCompactSegment(latestTranscriptText, transcriptSegments.slice(0, -1))) {
-    return {
-      eligible: false,
-      reason: "latest transcript segment repeats an earlier compact motif"
-    };
-  }
-
-  if (isShortLineTranscript(transcriptSegments)) {
-    if (isShortFragmentWithoutVerb(latestTranscriptText)) {
-      return {
-        eligible: false,
-        reason: "latest short-line segment is a fragment without an action or state change"
-      };
-    }
-  }
-
   const latestDecision = latestPromptDecision(context);
   if (!latestDecision) {
     if (transcriptSegments.length < profile.minimumTranscriptSegmentsBeforeFirstPrompt) {
@@ -717,114 +893,7 @@ function ethereaPromptEligibility(context: ToolContext): ToolEligibility {
     return { eligible: true };
   }
 
-  const minimumSegmentsBetweenPrompts = effectiveMinimumSegmentsBetweenPrompts(
-    transcriptSegments,
-    profile
-  );
-  const segmentsSinceLastPrompt = transcriptSegments.filter(
-    (segment) => segment.timestamp > latestDecision.timestamp
-  ).length;
-  if (segmentsSinceLastPrompt < minimumSegmentsBetweenPrompts) {
-    return {
-      eligible: false,
-      reason: `waiting for ${minimumSegmentsBetweenPrompts} transcript segments between prompt actions`
-    };
-  }
-
   return { eligible: true };
-}
-
-function effectiveMinimumSegmentsBetweenPrompts(
-  transcriptSegments: Array<{ text: string }>,
-  profile: EthereaRuntimeProfile
-): number {
-  if (isShortLineTranscript(transcriptSegments)) {
-    return Math.max(profile.minimumTranscriptSegmentsBetweenPrompts, 4);
-  }
-  return profile.minimumTranscriptSegmentsBetweenPrompts;
-}
-
-function isShortLineTranscript(transcriptSegments: Array<{ text: string }>): boolean {
-  const recent = transcriptSegments.slice(-12);
-  if (recent.length < 5) return false;
-  const wordCounts = recent.map((segment) => wordTokens(segment.text).length);
-  const averageWords = wordCounts.reduce((total, count) => total + count, 0) / wordCounts.length;
-  const shortLineRatio =
-    wordCounts.filter((count) => count > 0 && count <= 5).length / wordCounts.length;
-  return averageWords <= 6.5 || shortLineRatio >= 0.5;
-}
-
-function isEarlyEstablishingTravelContext(
-  transcriptSegments: Array<{ text: string }>
-): boolean {
-  if (transcriptSegments.length === 0 || transcriptSegments.length >= 4) return false;
-  const text = transcriptSegments.map((segment) => segment.text).join(" ").toLowerCase();
-  const establishingMotion =
-    /\b(i|we)\b/.test(text) &&
-    /\b(walk|walking|walked|drive|driving|drove|turn|turned|home|street|road|lane|rain|weather)\b/.test(
-      text
-    );
-  const concreteTask =
-    /\b(fix|repair|build|make|show|switch|add|remove|record|play|present|arrange|install)\b/.test(
-      text
-    );
-  return establishingMotion && !concreteTask;
-}
-
-function isRhetoricalUnderstandingCheck(text: string): boolean {
-  const normalized = text.toLowerCase().replace(/[’']/g, "");
-  return /\b(do|dont|don't|did|didnt|didn't)\s+you\s+understand\b/.test(normalized);
-}
-
-function isNarrativeRationalization(text: string): boolean {
-  const normalized = text.toLowerCase().replace(/[’']/g, "");
-  return /\b(i|we)\s+told\s+(myself|ourselves)\b/.test(normalized);
-}
-
-function isCessationOnlyHold(text: string): boolean {
-  const tokens = wordTokens(text);
-  if (tokens.length === 0 || tokens.length > 8) return false;
-  return /\b(stopped|ended|silent|silence|stillness|paused)\b/.test(text.toLowerCase());
-}
-
-function isNameOrWordAudioCue(text: string): boolean {
-  const normalized = text.toLowerCase();
-  return (
-    /\b(my|your|his|her|their|our)\s+name\b/.test(normalized) ||
-    /\b(words?|letters?|spoken|said|saying)\b/.test(normalized)
-  );
-}
-
-function isReplayedCompactSegment(
-  latest: string,
-  previousSegments: Array<{ text: string }>
-): boolean {
-  const latestTokens = new Set(wordTokens(latest));
-  if (latestTokens.size === 0 || latestTokens.size > 8) return false;
-  return previousSegments.some((segment) => {
-    const previousTokens = new Set(wordTokens(segment.text));
-    if (previousTokens.size === 0) return false;
-    const overlap = [...latestTokens].filter((token) => previousTokens.has(token)).length;
-    const containment = overlap / Math.min(latestTokens.size, previousTokens.size);
-    return containment >= 0.75;
-  });
-}
-
-function isShortFragmentWithoutVerb(text: string): boolean {
-  const tokens = wordTokens(text);
-  if (tokens.length === 0 || tokens.length > 4) return false;
-  return !tokens.some((token) =>
-    /^(am|is|are|was|were|be|being|been|do|does|did|have|has|had|can|can't|cannot|will|wait|waits|open|opens|close|closes|unlock|unlocks|lock|locks|free|frees|become|becomes|tell|tells|ask|asks|answer|answers)$/.test(
-      token
-    )
-  );
-}
-
-function wordTokens(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .match(/[a-z0-9]+/g) ?? [];
 }
 
 function liveTranscript(context: PromptSourceContext | ToolContext): string {
@@ -857,7 +926,7 @@ function renderRecentPrompts(
   const now = context.cue?.timestamp ?? Date.now() / 1000;
   const promptDecisions = context.state.decisionHistory
     .recent({
-      tools: [TOOL_NAME],
+      tools: PROMPT_HISTORY_TOOL_NAMES,
       includePassSpans: false,
       maxItems: profile.priorPromptCount
     })
@@ -889,7 +958,7 @@ function renderRecentPrompts(
 
 function latestPromptDecision(context: PromptSourceContext | ToolContext): PromptDecision | undefined {
   const decisions = context.state.decisionHistory.recent({
-    tools: [TOOL_NAME],
+    tools: PROMPT_HISTORY_TOOL_NAMES,
     includePassSpans: false,
     maxItems: 1
   });
@@ -914,7 +983,11 @@ function sourceTranscriptFromDecision(decision: PromptDecision | undefined): str
 }
 
 function isPromptDecision(item: DecisionHistoryItem | undefined): item is PromptDecision {
-  return item?.kind === "tool_call" && item.call.tool === TOOL_NAME && item.result.status === "ok";
+  return (
+    item?.kind === "tool_call" &&
+    PROMPT_HISTORY_TOOL_NAMES.includes(item.call.tool) &&
+    item.result.status === "ok"
+  );
 }
 
 function promptAge(timestamp: number, now: number, current: boolean): string {

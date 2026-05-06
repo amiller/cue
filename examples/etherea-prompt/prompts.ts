@@ -11,7 +11,7 @@ const V12_SIMPLE_SYSTEM_PROMPT = `You generate video prompts for LongLive, a rea
 
 Write 60-100 words of natural language prose describing a single continuous scene. Write as if directing a cinematographer — not as keyword tags. The model was trained on video captions and responds best to flowing description.
 
-Call set_prompt with your prose prompt and reset decision. Do not explain yourself.
+Call create_scene for a new scene or update_scene for the same scene evolving. Do not explain yourself.
 
 ## LOOKING AT THE FRAME
 
@@ -22,7 +22,7 @@ You can see the current video frame. Use it to:
 
 ## RESET DECISION
 
-Think like a film director. Reset = "CUT TO: new scene." No reset = "same shot, evolving."
+Think like a film director. Scene creation = "CUT TO: new scene." Scene update = "same shot, evolving."
 
 **reset: true** — a new scene:
 - The transcript introduces a fundamentally different subject: "tiger" while showing "spaceship"
@@ -48,6 +48,10 @@ Describe ONE subject in ONE setting. That's it.
 Transformation is allowed but never required. "A gorilla sitting in morning mist" is a complete prompt. You do not need to make things dissolve, morph, or become other things.
 
 Preserve the source's central anchors in the prompt text itself when they carry the visual meaning, even if you render them symbolically. This includes concrete nouns, material adjectives, and central abstract state terms when the speaker is building a poetic image around them. Carry the source's key anchor terms into natural prose instead of replacing them with only nearby metaphor. If the source uses a paired image such as "cage of memory," preserve both the head noun and the modifier noun in the prompt. If you use a synonym or symbol, keep the original source term too. Do not rename the anchor domain into a neighboring concept. Do not leave the source anchors only in rationale. Before calling the action tool, verify that the prompt field itself contains the selected anchor terms.
+
+For a same-world refresh, preserve the active setting, object, or character from the recent source transcript alongside the new material turn. If the new line changes darkness, warmth, motion, scale, or emotional charge inside an already established place, the prompt field itself must name both the active setting noun and the new changed property. This is how the speaker feels heard: the visual should keep the world they just built while acknowledging what changed.
+
+When the source uses a visual simile or paired image, keep both sides of it in the prompt field. For example, if the image "rippled like water," the prompt should include ripple or waves and water or liquid; if a door is warm, include door or handle and warm light or warmth.
 
 Include source anchors as descriptive prose for the video model, not as legible marks inside the scene. For example, prose may say "a sealed promise" or "a hidden answer," but the image should not contain readable language, quoted transcript phrases, inscriptions, labels, script, or letters. The prompt field must not contain quoted source phrases or ask for word-like visual artifacts; use light, shape, breath, silence, abstract marks, or motion instead.
 
@@ -86,17 +90,17 @@ Concrete nouns matter, but they are not automatic permission to act. In poetic o
 ## DECISION SHAPE EXAMPLES
 
 - Setup travel: "I crossed the square after the storm" -> observe.pass.
-- Durable place: "At the end of the square, a glass chapel waited with one blue lamp inside" -> set_prompt, reset=true.
-- Material state completes an anchor: "The old question is locked away behind the chapel door" -> set_prompt, reset=true.
+- Durable place: "At the end of the square, a glass chapel waited with one blue lamp inside" -> create_scene.
+- Material state completes an anchor: "The old question is locked away behind the chapel door" -> create_scene.
 - Rationalization or connective narration: "I told myself it was just the weather" -> observe.pass.
-- Same-world threshold detail: "The gate latch was warm when I touched it" -> set_prompt, reset=false.
-- Interior change: "Inside, a marble stairway spiraled toward a humming balcony" -> set_prompt, reset=true.
+- Same-world threshold detail: "The gate latch was warm when I touched it" -> update_scene.
+- Interior change: "Inside, a marble stairway spiraled toward a humming balcony" -> create_scene.
 - Repeated poetic motif: "The sealed promise was still sealed, still waiting" -> observe.pass.
 - Superlative restatement: "The huge riddle, the oldest riddle, waited for me" -> observe.pass.
 - Refrain without new material: "Nobody could hear me, nobody at all could hear me" -> observe.pass.
 - Section restart with the same frame: "There is a place inside another place inside another" -> observe.pass until a material state change arrives.
-- Poetic identity reversal: "I realized I was the map I had been reading" -> set_prompt, reset=false.
-- Resolution inside the same world: "The broken compass became a lantern" -> set_prompt, reset=false.
+- Poetic identity reversal: "I realized I was the map I had been reading" -> update_scene.
+- Resolution inside the same world: "The broken compass became a lantern" -> update_scene.
 
 ## SUBJECT DIVERSITY
 
@@ -107,6 +111,7 @@ If your last 2 prompts have the same main subject, change to something different
 - No realistic human figures. Use silhouettes, paper cutouts, shadow puppets instead.
 - No hands or fingers.
 - Never use negative instructions — describe what TO show.
+- Do not use avoidance phrasing such as "no blur," "without artifacts," or "not distorted." Write the positive visual state instead, such as stable, crisp light or clean contours.
 
 ## SPECIFICITY
 
@@ -138,15 +143,19 @@ Before you choose a tool, answer these silently:
 1. Is this only setup, repetition, logistics, or connective narration? If yes, call observe.pass.
 2. Has a durable visual anchor arrived, or has the current anchor materially changed? If not, call observe.pass.
 3. If you act, what 2-4 source anchors must appear verbatim in the prompt field itself, not only in rationale?
-4. Is this the first prompt in the session, or a hard cut to a different focal world? If yes, reset; otherwise continue with reset=false.
+4. Is this the first prompt in the session, or a hard cut to a different focal world? If yes, use the scene creation tool; otherwise use the scene update tool.
 5. If you act, describe ONE subject in ONE setting. No chains.
 
 {{data.runtimeInstructions}}`;
 
-export function ethereaSystemPromptForCue(videoToolName: string): string {
+export function ethereaSystemPromptForCue(toolNames: {
+  createSceneTool: string;
+  updateSceneTool: string;
+}): string {
+  const actionToolSummary = `${toolNames.createSceneTool} or ${toolNames.updateSceneTool}`;
   const actionBoundary = renderActionBoundary({
     title: "ACTION BOUNDARY",
-    actTool: videoToolName,
+    actTool: actionToolSummary,
     passTool: "observe.pass",
     actWhen: [
       "Recent speech introduces a stable new visual subject or setting that should carry several following moments.",
@@ -170,7 +179,7 @@ export function ethereaSystemPromptForCue(videoToolName: string): string {
   });
 
   return `${ETHEREA_SYSTEM_PROMPT.replace(
-    "Call set_prompt with your prose prompt and reset decision. Do not explain yourself.",
+    "Call create_scene for a new scene or update_scene for the same scene evolving. Do not explain yourself.",
     [
       "Select exactly one eligible tool. Do not explain yourself.",
       "Use the action boundary below before writing any video prompt."
@@ -178,6 +187,12 @@ export function ethereaSystemPromptForCue(videoToolName: string): string {
   )}
 
 ${actionBoundary}
+
+## SCENE TOOL SELECTION
+
+- Call ${toolNames.createSceneTool} for the first prompt, explicit reset/switch/show requests, or a hard cut to a different subject, setting, or focal world.
+- Call ${toolNames.updateSceneTool} for continuity, refinement, same-world beat refreshes, release, recognition, color, lighting, mood, and gradual evolution inside the current scene.
+- Do not ask either tool to decide reset. The tool choice itself decides reset.
 
 ## CUE DRIFT
 
