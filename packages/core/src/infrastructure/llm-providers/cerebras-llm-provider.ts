@@ -17,6 +17,10 @@ export interface CerebrasLLMProviderOptions {
   buildUserPrompt: (args: CerebrasInferArgs) => string;
   temperature?: DynamicOption<number>;
   maxCompletionTokens?: DynamicOption<number>;
+  maxRetries?: number;
+  retryInitialDelayMs?: number;
+  retryMaxDelayMs?: number;
+  retryJitterMs?: number;
   fetchImplementation?: typeof fetch;
   debug?: {
     includePrompt?: boolean;
@@ -61,6 +65,10 @@ export class CerebrasLLMProvider implements LLMProvider {
   private readonly buildUserPrompt: CerebrasLLMProviderOptions["buildUserPrompt"];
   private readonly temperature: DynamicOption<number>;
   private readonly maxCompletionTokens: DynamicOption<number>;
+  private readonly maxRetries: number;
+  private readonly retryInitialDelayMs: number;
+  private readonly retryMaxDelayMs: number;
+  private readonly retryJitterMs: number;
   private readonly fetchImplementation: typeof fetch;
   private readonly includePromptDebug: boolean;
 
@@ -73,6 +81,10 @@ export class CerebrasLLMProvider implements LLMProvider {
     this.buildUserPrompt = options.buildUserPrompt;
     this.temperature = options.temperature ?? 0;
     this.maxCompletionTokens = options.maxCompletionTokens ?? 256;
+    this.maxRetries = options.maxRetries ?? 2;
+    this.retryInitialDelayMs = options.retryInitialDelayMs ?? 250;
+    this.retryMaxDelayMs = options.retryMaxDelayMs ?? 2000;
+    this.retryJitterMs = options.retryJitterMs ?? 100;
     this.fetchImplementation = options.fetchImplementation ?? fetch;
     this.includePromptDebug = options.debug?.includePrompt ?? false;
   }
@@ -112,7 +124,7 @@ export class CerebrasLLMProvider implements LLMProvider {
           }
         }
       : undefined;
-    const response = await this.fetchImplementation(this.endpoint, {
+    const requestInit = {
       method: "POST",
       headers: {
         authorization: `Bearer ${this.apiKey}`,
@@ -131,11 +143,15 @@ export class CerebrasLLMProvider implements LLMProvider {
         temperature,
         max_tokens: maxCompletionTokens
       })
-    });
+    } satisfies RequestInit;
+    const { response, attempts } = await this.fetchWithRetries(requestInit);
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
-      throw new Error(`Cerebras request failed: ${response.status} ${errorText}`.trim());
+      const attemptText = attempts > 1 ? ` after ${attempts} attempts` : "";
+      throw new Error(
+        `Cerebras request failed${attemptText}: ${response.status} ${errorText}`.trim()
+      );
     }
 
     const body = (await response.json()) as CerebrasChatResponse;
@@ -164,6 +180,41 @@ export class CerebrasLLMProvider implements LLMProvider {
         metadata: debugMetadata
       };
     });
+  }
+
+  private async fetchWithRetries(init: RequestInit): Promise<{ response: Response; attempts: number }> {
+    const maxRetries = Math.max(0, Math.floor(this.maxRetries));
+
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      try {
+        const response = await this.fetchImplementation(this.endpoint, init);
+        if (!shouldRetryResponse(response) || attempt === maxRetries) {
+          return { response, attempts: attempt + 1 };
+        }
+
+        await response.text().catch(() => "");
+        await delay(this.retryDelayMs(attempt, response));
+      } catch (error) {
+        if (attempt === maxRetries) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new Error(`Cerebras request failed after ${attempt + 1} attempts: ${message}`);
+        }
+
+        await delay(this.retryDelayMs(attempt));
+      }
+    }
+
+    throw new Error("Cerebras request failed before a request was attempted.");
+  }
+
+  private retryDelayMs(attempt: number, response?: Response): number {
+    const retryAfterMs = retryAfterHeaderMs(response);
+    if (retryAfterMs !== undefined) return retryAfterMs;
+
+    const baseDelay = this.retryInitialDelayMs * 2 ** attempt;
+    const cappedDelay = Math.min(this.retryMaxDelayMs, baseDelay);
+    const jitter = this.retryJitterMs > 0 ? Math.random() * this.retryJitterMs : 0;
+    return Math.max(0, cappedDelay + jitter);
   }
 }
 
@@ -237,4 +288,25 @@ function parseArguments(raw: string | undefined): JsonObject {
 
 function dynamicValue<T>(value: DynamicOption<T>, args: CerebrasInferArgs): T {
   return typeof value === "function" ? (value as (args: CerebrasInferArgs) => T)(args) : value;
+}
+
+function shouldRetryResponse(response: Response): boolean {
+  return response.status === 408 || response.status === 429 || response.status >= 500;
+}
+
+function retryAfterHeaderMs(response: Response | undefined): number | undefined {
+  const retryAfter = response?.headers.get("retry-after")?.trim();
+  if (!retryAfter) return undefined;
+
+  const seconds = Number(retryAfter);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+
+  const dateMs = Date.parse(retryAfter);
+  if (!Number.isFinite(dateMs)) return undefined;
+  return Math.max(0, dateMs - Date.now());
+}
+
+function delay(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 }

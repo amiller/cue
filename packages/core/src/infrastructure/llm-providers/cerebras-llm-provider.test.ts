@@ -67,3 +67,107 @@ test("CerebrasLLMProvider maps function tool names back to Cue tool names", asyn
   assert.equal(outputs[0].tool, "coach.interrupt_for_but");
   assert.ok(CueHarness);
 });
+
+test("CerebrasLLMProvider retries transient provider errors", async () => {
+  let attempts = 0;
+
+  const model = new CerebrasLLMProvider({
+    apiKey: "test-key",
+    system: "Select one tool.",
+    buildUserPrompt: () => "Latest transcript: show me a turtle.",
+    maxRetries: 2,
+    retryInitialDelayMs: 0,
+    retryJitterMs: 0,
+    fetchImplementation: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response("temporarily unavailable", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                tool_calls: [
+                  {
+                    id: "call-1",
+                    type: "function",
+                    function: {
+                      name: "video_create_scene",
+                      arguments: JSON.stringify({ prompt: "A turtle swims through blue water." })
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200 }
+      );
+    }
+  });
+
+  const observation = transcriptObservation("show me a turtle.", { timestamp: 1 });
+  const state = new ConversationState();
+  state.appendObservation(observation);
+
+  const outputs = await model.infer({
+    sessionId: "test-session",
+    programName: "test",
+    state,
+    observation,
+    cue: { name: "text", kind: "cue", reason: "text", timestamp: 1, observation },
+    heartbeat: { name: "text", kind: "cue", reason: "text", timestamp: 1, observation },
+    tools: [
+      {
+        name: "video.create_scene",
+        description: "Create a video scene."
+      }
+    ]
+  });
+
+  assert.equal(attempts, 2);
+  assert.ok(outputs[0] && isToolCall(outputs[0]));
+  assert.equal(outputs[0].tool, "video.create_scene");
+});
+
+test("CerebrasLLMProvider reports final transient error after retries are exhausted", async () => {
+  let attempts = 0;
+
+  const model = new CerebrasLLMProvider({
+    apiKey: "test-key",
+    system: "Select one tool.",
+    buildUserPrompt: () => "Latest transcript: show me a turtle.",
+    maxRetries: 2,
+    retryInitialDelayMs: 0,
+    retryJitterMs: 0,
+    fetchImplementation: async () => {
+      attempts += 1;
+      return new Response("temporarily unavailable", { status: 503 });
+    }
+  });
+
+  const observation = transcriptObservation("show me a turtle.", { timestamp: 1 });
+  const state = new ConversationState();
+  state.appendObservation(observation);
+
+  await assert.rejects(
+    () =>
+      model.infer({
+        sessionId: "test-session",
+        programName: "test",
+        state,
+        observation,
+        cue: { name: "text", kind: "cue", reason: "text", timestamp: 1, observation },
+        heartbeat: { name: "text", kind: "cue", reason: "text", timestamp: 1, observation },
+        tools: [
+          {
+            name: "video.create_scene",
+            description: "Create a video scene."
+          }
+        ]
+      }),
+    /Cerebras request failed after 3 attempts: 503 temporarily unavailable/
+  );
+  assert.equal(attempts, 3);
+});
