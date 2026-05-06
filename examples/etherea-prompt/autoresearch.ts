@@ -3,7 +3,16 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { spawn } from "node:child_process";
 
-const SCORE_VERSION = "responsiveness-effects-suite-v4";
+import { shouldFailAutoresearch } from "./autoresearch-exit-policy.js";
+import {
+  autoresearchScoreMode,
+  bestFileNameForMode,
+  bestFilesDirectoryNameForMode,
+  scoreVersionForMode,
+  shouldReadEffectReports,
+  type AutoresearchScoreMode
+} from "./autoresearch-score-mode.js";
+
 const SPEC_IDS = [
   "nested-question-poem",
   "abandoned-house-story",
@@ -20,7 +29,6 @@ const EFFECT_REPORT_PATHS = SPEC_IDS.map((specId) =>
   resolve(".cue/evals", specId, "etherea-live-effects.json")
 );
 const STATE_DIR = resolve(".cue/autoresearch/etherea-prompt");
-const BEST_PATH = resolve(STATE_DIR, "best.json");
 
 const EDITABLE_FILES = [
   "examples/etherea-prompt/prompts.ts",
@@ -137,6 +145,8 @@ interface EffectReport {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  const scoreMode = autoresearchScoreMode(args);
+  const scoreVersion = scoreVersionForMode(scoreMode);
   await assertNoFixtureLeakage();
   if (!args.noRun) {
     await run("pnpm", ["eval:poem", "--", "--policy=etherea-live"], {
@@ -182,7 +192,9 @@ async function main(): Promise<void> {
   const reports = await readReports(REPORT_PATHS);
   const actionQualityReports = await readActionQualityReports(ACTION_QUALITY_REPORT_PATHS);
   const actionQualityBaselines = await readActionQualityBaseline();
-  const effectReports = await readOptionalEffectReports(EFFECT_REPORT_PATHS);
+  const effectReports = shouldReadEffectReports(args)
+    ? await readOptionalEffectReports(EFFECT_REPORT_PATHS)
+    : [];
   const score =
     scoreReports(reports) +
     scoreActionQualityReports(actionQualityReports) +
@@ -193,7 +205,7 @@ async function main(): Promise<void> {
     actionQualityReports.every((report) => report.passed) &&
     actionQualityBaselines.passed &&
     effectReportsPassed(effectReports, args.requireEffects);
-  const previous = await readBest();
+  const previous = await readBest(scoreMode, scoreVersion);
   const improved =
     !previous ||
     score > previous.score ||
@@ -211,8 +223,8 @@ async function main(): Promise<void> {
   );
 
   if (improved) {
-    await writeBest({
-      scoreVersion: SCORE_VERSION,
+    await writeBest(scoreMode, {
+      scoreVersion,
       score,
       passed,
       reports,
@@ -222,13 +234,13 @@ async function main(): Promise<void> {
       files: EDITABLE_FILES,
       updatedAt: new Date().toISOString()
     });
-    await snapshotFiles();
+    await snapshotFiles(scoreMode);
   } else if (args.revertOnRegression) {
-    await restoreBestFiles();
+    await restoreBestFiles(scoreMode);
     console.log("Restored best editable-file snapshot.");
   }
 
-  if (args.failOnRegression || !passed) {
+  if (shouldFailAutoresearch({ passed, improved, failOnRegression: args.failOnRegression })) {
     process.exitCode = 1;
   }
 }
@@ -299,31 +311,40 @@ async function readOptionalEffectReports(paths: string[]): Promise<EffectReport[
   return reports;
 }
 
-async function readBest(): Promise<AutoresearchState | undefined> {
-  if (!existsSync(BEST_PATH)) return undefined;
-  const best = JSON.parse(await readFile(BEST_PATH, "utf8")) as AutoresearchState;
-  return best.scoreVersion === SCORE_VERSION ? best : undefined;
+async function readBest(
+  scoreMode: AutoresearchScoreMode,
+  scoreVersion: string
+): Promise<AutoresearchState | undefined> {
+  const bestPath = bestPathForMode(scoreMode);
+  if (!existsSync(bestPath)) return undefined;
+  const best = JSON.parse(await readFile(bestPath, "utf8")) as AutoresearchState;
+  return best.scoreVersion === scoreVersion ? best : undefined;
 }
 
-async function writeBest(state: AutoresearchState): Promise<void> {
-  await mkdir(dirname(BEST_PATH), { recursive: true });
-  await writeFile(BEST_PATH, `${JSON.stringify(state, null, 2)}\n`);
+async function writeBest(scoreMode: AutoresearchScoreMode, state: AutoresearchState): Promise<void> {
+  const bestPath = bestPathForMode(scoreMode);
+  await mkdir(dirname(bestPath), { recursive: true });
+  await writeFile(bestPath, `${JSON.stringify(state, null, 2)}\n`);
 }
 
-async function snapshotFiles(): Promise<void> {
+async function snapshotFiles(scoreMode: AutoresearchScoreMode): Promise<void> {
   for (const file of EDITABLE_FILES) {
-    const target = resolve(STATE_DIR, "best-files", file);
+    const target = resolve(STATE_DIR, bestFilesDirectoryNameForMode(scoreMode), file);
     await mkdir(dirname(target), { recursive: true });
     await copyFile(resolve(file), target);
   }
 }
 
-async function restoreBestFiles(): Promise<void> {
+async function restoreBestFiles(scoreMode: AutoresearchScoreMode): Promise<void> {
   for (const file of EDITABLE_FILES) {
-    const source = resolve(STATE_DIR, "best-files", file);
+    const source = resolve(STATE_DIR, bestFilesDirectoryNameForMode(scoreMode), file);
     if (!existsSync(source)) continue;
     await copyFile(source, resolve(file));
   }
+}
+
+function bestPathForMode(scoreMode: AutoresearchScoreMode): string {
+  return resolve(STATE_DIR, bestFileNameForMode(scoreMode));
 }
 
 function scoreReport(report: EvalReport): number {
