@@ -1,87 +1,128 @@
 # Cue Shaders
 
-Cue can drive shaders the same way it drives realtime video prompts: by turning
-conversation into observations, waking a program only when a meaningful cue
-arrives, and emitting structured actions that an output provider maps onto an
-external visual system.
+Cue can power conversation-reactive shaders without deciding what the shader
+should be. The shader author can keep their existing GLSL, WebGL, Scope,
+TouchDesigner, native GPU, or browser-canvas design. Cue sits one layer above
+it: listening to conversation, deciding when the conversation has changed
+meaningfully, summarizing that change, and emitting a structured patch into the
+shader controls the renderer already exposes.
 
-For shaders, the external system might be WebGL, TouchDesigner, Resolume, Scope,
-a browser canvas, a native GPU view, or a custom renderer. Cue does not need to
-own the shader code. Cue owns the listening, timing, context selection, model
-decision, and action contract.
+The important fit question is:
 
 ```text
-conversation audio or chat
-  -> transcript.segment observations
-  -> cue policies
-  -> summarizer program
-  -> shader uniform action or observe.pass
-  -> shader output provider
-  -> live visual state
+What does the shader already know how to control?
 ```
 
-The useful abstraction is not "one transcript line becomes one shader update."
-Most transcript fragments should pass. A shader should update when the
-conversation has formed a stable semantic beat: a topic shift, an emotional
-turn, a repeated motif, a clear speaker handoff, or a change in pace or tension.
+Start there. Inventory the actual shader surface before designing the Cue
+workflow:
 
-## Mapping Cue To Shader State
+- Uniforms and parameters: names, types, ranges, defaults, and smoothing rules.
+- Presets or modes: named looks, transition styles, texture banks, palettes, or
+  camera behaviors.
+- Runtime inputs: audio energy, MIDI, OSC, mouse, time, room sensors, or
+  existing app state.
+- Transport: websocket, OSC, HTTP, shared memory, Scope node input, or direct
+  in-process calls.
+- Reset semantics: whether a hard scene change exists or everything should
+  interpolate.
+- Display semantics: whether text is ever visible, or whether summaries should
+  remain metadata that only affects color, motion, density, and form.
 
-- Observations hold raw input: transcript segments, speaker turns, chat,
-  sentiment probes, room sensors, or vision feedback from the rendered output.
-- Cues decide when to consider action: punctuation, word counts, speaker turns,
-  intervals, idle gaps, or signal thresholds.
-- State provides memory: recent transcript, speaker turns, prior shader actions,
-  current summary, and the latest visual feedback.
+Cue should adapt to that contract. It should not force the shader into a generic
+schema unless the renderer has no contract yet.
+
+There is a small `examples/conversation-shader` prototype in this repo that maps
+conversation affect into uniforms such as `u_tension`, `u_valence`, `u_energy`,
+`u_hue`, and `u_pulse`. Treat that as a proof that Cue actions can become shader
+uniforms, not as the final design source. If the real shader has a different
+idea, the Cue file should name and preserve that idea.
+
+## Cue's Role
+
+For shaders, Cue's core abstractions map cleanly:
+
+- Observations hold conversation input: transcript segments, speaker turns, chat,
+  audio energy, sentiment probes, room signals, or feedback from the rendered
+  output.
+- Cues decide when to consider an update: punctuation, word counts, speaker
+  turns, intervals, idle gaps, or signal thresholds.
+- State provides memory: recent transcript, speaker turns, current summary,
+  prior shader actions, and any recent signals.
 - Programs assemble context and ask a model to select exactly one eligible tool.
-- Tools define the action contract, such as `shader.update_uniforms` or
-  `observe.pass`.
-- Output providers adapt actions to the renderer and publish output availability
-  through `source.available`.
+- Tools define the renderer-facing action contract.
+- Output providers adapt the selected action into the shader runtime.
 
-A shader action should look more like a compact state patch than a prose answer.
-Good shader fields are stable, typed, and easy for a renderer to map:
+The loop should look like this:
+
+```text
+conversation stream
+  -> transcript and signal observations
+  -> cue policy
+  -> conversation summary program
+  -> shader state patch or observe.pass
+  -> renderer adapter
+  -> existing shader controls
+```
+
+Most transcript fragments should produce `observe.pass`. The shader should
+update when the conversation forms a stable semantic beat: a topic shift, a
+decision, a repeated motif, an emotional turn, a speaker handoff, or a clear
+change in pace or tension.
+
+## Recommended Action Shape
+
+A good shader action separates semantic interpretation from renderer controls:
 
 ```json
 {
-  "summary": "two people are narrowing a design into a calmer interface",
-  "topics": ["design", "focus", "iteration"],
-  "mood": "focused",
-  "energy": 0.58,
-  "tension": 0.22,
-  "pace": 0.41,
-  "palette": ["ink", "soft green", "warm white"],
-  "motion": "slow convergence",
-  "density": 0.35
+  "summary": "the group is narrowing a broad design idea into a calmer interface direction",
+  "beat": "decision",
+  "topics": ["interface", "focus", "iteration"],
+  "affect": {
+    "energy": 0.58,
+    "tension": 0.22,
+    "valence": 0.71,
+    "pace": 0.41
+  },
+  "visualIntent": {
+    "motion": "slow convergence",
+    "density": 0.35,
+    "palette": "warm-white-soft-green-ink",
+    "transition": "ease"
+  },
+  "uniforms": {
+    "u_energy": 0.58,
+    "u_tension": 0.22,
+    "u_density": 0.35,
+    "u_hue_shift": 0.08
+  }
 }
 ```
 
-The renderer can convert those fields into uniforms:
+The `summary`, `beat`, `topics`, and `affect` fields make the action traceable
+and testable. The `uniforms` field is the adapter payload. If the existing
+shader uses different names, the Cue workflow should use those exact names.
 
-```text
-u_energy       -> animation speed and amplitude
-u_tension      -> distortion, contrast, edge instability
-u_pace         -> particle velocity or transition rate
-u_density      -> line count, grain, or field complexity
-u_palette      -> color ramp
-u_topics       -> glyph systems, texture banks, or latent visual presets
-u_summary_hash -> deterministic variation seed
-```
-
-The model should decide the semantic state. The shader should decide how that
-state becomes pixels.
+The model should decide the semantic state. The shader runtime should decide how
+that state becomes pixels, including interpolation, clamping, easing, and final
+color math.
 
 ## Example `shader.cue`
 
-This is an illustrative workflow manifest for a conversation-driven shader. It
-uses the same JSON-shaped style as the Etherea workflow manifest.
+This example is intentionally an adapter template. Replace the uniform names,
+transport, provider type, and tool name with the real shader's surface.
 
 ```json
 {
   "schemaVersion": "cue.workflow.v1",
   "id": "conversation-shader",
   "label": "Conversation Shader",
-  "description": "Summarizes live conversation into structured shader state for a realtime visual surface.",
+  "description": "Summarizes live conversation into structured state patches for an existing shader runtime.",
+  "source": {
+    "shader": "path/to/the/actual/shader-or-renderer",
+    "serverConfig": "examples/shader/server.config.ts",
+    "note": "The shader contract should come from the renderer's real uniforms and modes."
+  },
   "runtime": {
     "server": {
       "command": "pnpm server -- examples/shader/server.config.ts",
@@ -114,14 +155,47 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
     },
     "outputProviders": [
       {
-        "id": "webgl.shader",
+        "id": "shader.runtime",
         "type": "shaderOutputProvider",
         "outputId": "conversation_shader",
         "transport": "websocket",
         "endpoint": "ws://localhost:8795/shader",
-        "handledActions": ["shader.update_uniforms"]
+        "handledActions": ["shader.update_conversation_state"]
       }
     ]
+  },
+  "shaderContract": {
+    "controlSource": "replace this section with the actual shader controls",
+    "uniforms": [
+      {
+        "name": "u_energy",
+        "type": "float",
+        "range": [0, 1],
+        "meaning": "animation amplitude and pulse strength"
+      },
+      {
+        "name": "u_tension",
+        "type": "float",
+        "range": [0, 1],
+        "meaning": "distortion, contrast, or edge instability"
+      },
+      {
+        "name": "u_density",
+        "type": "float",
+        "range": [0, 1],
+        "meaning": "field complexity, grain, or line count"
+      },
+      {
+        "name": "u_hue_shift",
+        "type": "float",
+        "range": [-1, 1],
+        "meaning": "palette shift from the shader's default color space"
+      }
+    ],
+    "smoothing": {
+      "defaultTransitionMs": 1200,
+      "hardCutAllowed": false
+    }
   },
   "inputs": [
     {
@@ -139,14 +213,22 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
       "transport": "http-or-websocket",
       "endpoint": "/sessions/:sessionId/observations",
       "defaultObservationType": "transcript.segment"
+    },
+    {
+      "id": "audio_energy",
+      "kind": "signal",
+      "provider": "client-or-audio-analyzer",
+      "transport": "http-or-websocket",
+      "endpoint": "/sessions/:sessionId/observations",
+      "defaultObservationType": "signal.value"
     }
   ],
   "cues": [
     {
-      "type": "punctuation"
+      "type": "speaker_turn"
     },
     {
-      "type": "speaker_turn"
+      "type": "punctuation"
     },
     {
       "type": "word_count",
@@ -159,12 +241,18 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
     {
       "type": "idle",
       "idleTimeoutSeconds": 20
+    },
+    {
+      "type": "signal_threshold",
+      "signalName": "audio.energy",
+      "threshold": 0.45,
+      "mode": "rising_edge"
     }
   ],
   "programs": [
     {
       "name": "conversation-shader-summarizer",
-      "allowedTools": ["shader.update_uniforms", "observe.pass"],
+      "allowedTools": ["shader.update_conversation_state", "observe.pass"],
       "activationPolicy": {
         "mode": "coalesce",
         "scope": "observation",
@@ -172,6 +260,7 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
           "speaker_turn",
           "punctuation",
           "word_count",
+          "signal_threshold",
           "interval",
           "idle"
         ]
@@ -180,6 +269,7 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
         "speaker_turn",
         "punctuation",
         "word_count",
+        "signal_threshold",
         "interval",
         "idle"
       ]
@@ -187,8 +277,8 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
   ],
   "tools": [
     {
-      "name": "shader.update_uniforms",
-      "description": "Update the shader state when the conversation forms a stable semantic beat.",
+      "name": "shader.update_conversation_state",
+      "description": "Patch the existing shader controls when the conversation forms a stable semantic beat.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -196,74 +286,52 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
             "type": "string",
             "description": "One short sentence summarizing the current conversational beat."
           },
+          "beat": {
+            "type": "string",
+            "enum": ["topic_shift", "decision", "tension", "release", "handoff", "continuation"]
+          },
           "topics": {
             "type": "array",
             "items": { "type": "string" },
             "maxItems": 5
           },
-          "mood": {
-            "type": "string",
-            "enum": ["calm", "focused", "curious", "tense", "excited", "uncertain"]
+          "affect": {
+            "type": "object",
+            "properties": {
+              "energy": { "type": "number", "minimum": 0, "maximum": 1 },
+              "tension": { "type": "number", "minimum": 0, "maximum": 1 },
+              "valence": { "type": "number", "minimum": 0, "maximum": 1 },
+              "pace": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "required": ["energy", "tension", "valence", "pace"]
           },
-          "energy": {
-            "type": "number",
+          "uniforms": {
+            "type": "object",
+            "description": "Patch using the actual shader uniform names. Values should already be normalized or clamped for the renderer contract.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "transitionMs": {
+            "type": "integer",
             "minimum": 0,
-            "maximum": 1
-          },
-          "tension": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "pace": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "density": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "palette": {
-            "type": "array",
-            "items": { "type": "string" },
-            "minItems": 2,
-            "maxItems": 5
-          },
-          "motion": {
-            "type": "string",
-            "description": "A compact visual motion directive such as slow convergence, sharp branching, or soft drift."
+            "maximum": 10000
           },
           "rationale": {
-            "type": "string",
-            "description": "Short reason for the update, used for traces and evals."
+            "type": "string"
           }
         },
-        "required": [
-          "summary",
-          "topics",
-          "mood",
-          "energy",
-          "tension",
-          "pace",
-          "density",
-          "palette",
-          "motion"
-        ]
+        "required": ["summary", "beat", "topics", "affect", "uniforms"]
       },
       "mappedPayload": {
-        "type": "shader.uniforms.update",
+        "type": "shader.uniforms",
         "fields": [
           "summary",
+          "beat",
           "topics",
-          "mood",
-          "energy",
-          "tension",
-          "pace",
-          "density",
-          "palette",
-          "motion",
+          "affect",
+          "uniforms",
+          "transitionMs",
           "rationale",
           "sourceTranscript",
           "cue"
@@ -280,15 +348,15 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
       "id": "conversation_shader",
       "kind": "video",
       "label": "Conversation Shader",
-      "provider": "webgl.shader",
+      "provider": "shader.runtime",
       "transport": "websocket",
       "event": "source.available"
     },
     {
-      "id": "shader_summary",
-      "kind": "text",
-      "label": "Shader Summary",
-      "event": "shader.uniforms.update"
+      "id": "shader_state",
+      "kind": "data",
+      "label": "Shader State",
+      "event": "shader.uniforms"
     }
   ],
   "runtimeProfile": {
@@ -298,36 +366,90 @@ uses the same JSON-shaped style as the Etherea workflow manifest.
       "minimumSegmentsBetweenUpdates": 2,
       "allowIdleSettling": true,
       "updatePolicy": [
-        "Pass on greetings, filler, backchannels, and partial fragments.",
-        "Update when the conversation changes subject, reaches a decision, changes emotional tone, or shifts speaker energy.",
-        "Prefer gradual changes in uniforms unless the conversation makes a hard turn.",
-        "Keep summary short enough to render as metadata, not as visible paragraph text."
+        "Pass on greetings, filler, backchannels, repeated agreement, and partial fragments.",
+        "Update when the conversation changes subject, reaches a decision, changes emotional tone, changes speaker energy, or returns to a repeated motif with new force.",
+        "Prefer smooth uniform changes unless the shader contract explicitly supports hard cuts.",
+        "Keep conversation summaries short and use them as metadata for traceability unless the shader intentionally renders text."
       ]
     }
   }
 }
 ```
 
-## Prompt Shape
+## Server Config Sketch
 
-The system prompt for a shader program should be stricter than a chatbot prompt:
+The TypeScript config should be thin: define the tool schema, map it to the
+renderer action, and let the real output provider own transport.
 
-```text
-You control a live shader by selecting exactly one tool.
+```ts
+import { CueHarness, MappedActionTool, Triggers } from "@cue/core";
+import type { CueServerConfig } from "@cue/server";
 
-Call shader.update_uniforms only when the recent conversation creates a stable
-semantic beat: a topic shift, decision, emotional turn, repeated motif, or
-speaker-energy change. Otherwise call observe.pass.
+const TOOL_NAME = "shader.update_conversation_state";
 
-When updating, summarize the beat in one short sentence and choose typed shader
-state. Keep values smooth unless the conversation makes a hard turn. Do not
-quote the transcript unless a phrase is explicitly being discussed as a phrase.
+function shaderStateTool(): MappedActionTool {
+  return new MappedActionTool({
+    name: TOOL_NAME,
+    description: "Patch the existing shader controls from conversation state.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        summary: { type: "string" },
+        beat: { type: "string" },
+        topics: { type: "array", items: { type: "string" } },
+        affect: { type: "object" },
+        uniforms: {
+          type: "object",
+          additionalProperties: { type: "number" }
+        },
+        transitionMs: { type: "integer", minimum: 0, maximum: 10000 }
+      },
+      required: ["summary", "beat", "topics", "affect", "uniforms"]
+    },
+    mapper: (call) => [
+      {
+        type: "shader.uniforms",
+        payload: call.arguments
+      }
+    ]
+  });
+}
+
+export default {
+  createHarness({ sessionId }) {
+    return new CueHarness({
+      sessionId,
+      cues: [],
+      programs: [
+        {
+          name: "conversation-shader-summarizer",
+          llmProvider,
+          allowedTools: [TOOL_NAME],
+          triggers: [Triggers.onCue("punctuation", "speaker_turn", "word_count")]
+        }
+      ],
+      tools: [shaderStateTool()]
+    });
+  }
+} satisfies CueServerConfig;
 ```
 
-The renderer can then subscribe to `/sessions/:id/events`, listen for
-`action` or provider-specific shader events, and apply only the uniforms it owns.
-Clients that need the shader as media should discover it through
-`/sessions/:id/agent` and wait for `source.available`.
+## Prompt Shape
+
+The system prompt should make the shader boundary explicit:
+
+```text
+You control an existing realtime shader by selecting exactly one tool.
+
+Call shader.update_conversation_state only when the recent conversation creates
+a stable semantic beat: a topic shift, decision, emotional turn, repeated motif,
+speaker handoff, or clear energy change. Otherwise call observe.pass.
+
+When updating, summarize the beat in one short sentence, classify the beat, and
+patch only the shader controls that the renderer exposes. Keep values smooth
+unless the shader contract says a hard transition is allowed. Do not invent
+visible text unless the shader intentionally renders text.
+```
 
 ## Evaluation Ideas
 
@@ -335,10 +457,11 @@ Shader workflows can use the same Cue eval pattern as Etherea:
 
 - Beat policy: did the program update on meaningful turns and pass on filler?
 - Decision windows: did updates happen within the right time window?
-- Action quality: do summary, mood, energy, and palette match the source beat?
+- Action quality: do summary, beat, affect, and uniforms match the source beat?
 - Stability: did the shader avoid flicker from line-by-line transcript changes?
-- Responsiveness: did large subject or speaker-energy shifts update promptly?
+- Contract fit: did the action use only controls the shader actually exposes?
+- Responsiveness: did major subject or speaker-energy shifts update promptly?
 
-The important thing to test is restraint. A shader that reacts to every word
-will feel noisy. A shader that updates on stable conversational meaning can feel
-like the room is listening.
+The main test is restraint. A shader that reacts to every word will feel noisy.
+A shader that updates on stable conversational meaning can make the room feel as
+if it is listening without turning the conversation into a transcript display.
