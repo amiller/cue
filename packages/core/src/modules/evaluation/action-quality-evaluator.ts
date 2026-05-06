@@ -4,7 +4,7 @@ import { ReplayDecisionRecord } from "./observation-replay.js";
 export interface ActionQualityContract {
   id: string;
   label?: string;
-  actionTool: string;
+  actionTool: string | string[];
   actionType?: string;
   minAverageScore?: number;
   rules: ActionQualityRule[];
@@ -191,12 +191,13 @@ export function evaluateActionQuality(
 
 export function actionQualityItemsFromDecisions(input: {
   decisions: ReplayDecisionRecord[];
-  actionTool: string;
+  actionTool: string | string[];
   actionType?: string;
 }): ActionQualityItem[] {
   const items: ActionQualityItem[] = [];
+  const actionTools = new Set(Array.isArray(input.actionTool) ? input.actionTool : [input.actionTool]);
   for (const decision of input.decisions) {
-    if (decision.status !== "ok" || decision.tool !== input.actionTool) continue;
+    if (decision.status !== "ok" || !actionTools.has(decision.tool)) continue;
     const matchingActions = input.actionType
       ? decision.actions.filter((action) => action.type === input.actionType)
       : decision.actions;

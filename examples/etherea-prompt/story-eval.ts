@@ -24,6 +24,7 @@ import {
 import type { CueServerConfig } from "@cue/server";
 
 const TOOL_NAME = "video.update_realtime_prompt";
+const LIVE_TOOL_NAMES = ["video.create_scene", "video.update_scene", TOOL_NAME];
 const ACTION_TYPE = "video.update_prompt";
 
 type EvalPolicyName = "target" | "always-act" | "all-pass" | "etherea-live";
@@ -648,7 +649,7 @@ function scoreReplay(
     label: fixture.label,
     decisions,
     cueCount,
-    actionTool: TOOL_NAME,
+    actionTool: LIVE_TOOL_NAMES,
     shouldActCoverage: fixture.target.shouldActCoverage,
     shouldActGroupCoverage: fixture.target.shouldActGroupCoverage,
     argumentMaximums: [

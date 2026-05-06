@@ -5,7 +5,15 @@ import {
 } from "@cue/core";
 
 export const LONG_LIVE_WAN_ACTION_CONTRACT_ID = "longlive-wan-video-action-v1";
-export const LONG_LIVE_WAN_TOOL_NAME = "video.update_realtime_prompt";
+export const LONG_LIVE_WAN_CREATE_SCENE_TOOL_NAME = "video.create_scene";
+export const LONG_LIVE_WAN_UPDATE_SCENE_TOOL_NAME = "video.update_scene";
+export const LONG_LIVE_WAN_LEGACY_TOOL_NAME = "video.update_realtime_prompt";
+export const LONG_LIVE_WAN_TOOL_NAME = LONG_LIVE_WAN_CREATE_SCENE_TOOL_NAME;
+export const LONG_LIVE_WAN_TOOL_NAMES = [
+  LONG_LIVE_WAN_CREATE_SCENE_TOOL_NAME,
+  LONG_LIVE_WAN_UPDATE_SCENE_TOOL_NAME,
+  LONG_LIVE_WAN_LEGACY_TOOL_NAME
+];
 export const LONG_LIVE_WAN_ACTION_TYPE = "video.update_prompt";
 
 export interface LongLiveWanActionExpectation {
@@ -24,7 +32,7 @@ export function createLongLiveWanActionQualityContract(options: {
   return {
     id: LONG_LIVE_WAN_ACTION_CONTRACT_ID,
     label: "LongLive/Wan video prompt action quality",
-    actionTool: LONG_LIVE_WAN_TOOL_NAME,
+    actionTool: LONG_LIVE_WAN_TOOL_NAMES,
     actionType: LONG_LIVE_WAN_ACTION_TYPE,
     minAverageScore: options.minAverageScore ?? 0.82,
     rules: [

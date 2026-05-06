@@ -9,7 +9,7 @@ import {
 } from "@cue/core";
 import {
   LONG_LIVE_WAN_ACTION_TYPE,
-  LONG_LIVE_WAN_TOOL_NAME
+  LONG_LIVE_WAN_TOOL_NAMES
 } from "./longlive-wan-action-quality.js";
 
 type EvalPolicyName = "etherea-live";
@@ -394,7 +394,7 @@ async function renderReport(
 ): Promise<RenderManifest> {
   const items = actionQualityItemsFromDecisions({
     decisions: report.actionTimeline,
-    actionTool: LONG_LIVE_WAN_TOOL_NAME,
+    actionTool: LONG_LIVE_WAN_TOOL_NAMES,
     actionType: LONG_LIVE_WAN_ACTION_TYPE
   }).slice(0, args.limitActions ?? undefined);
   const frames: RenderedFrame[] = [];

@@ -24,6 +24,7 @@ import {
 import type { CueServerConfig } from "@cue/server";
 
 const TOOL_NAME = "video.update_realtime_prompt";
+const LIVE_TOOL_NAMES = ["video.create_scene", "video.update_scene", TOOL_NAME];
 const ACTION_TYPE = "video.update_prompt";
 
 type EvalPolicyName = "target" | "always-act" | "all-pass" | "etherea-live";
@@ -653,7 +654,7 @@ function scoreReplay(cueCount: number, decisions: ReplayDecisionRecord[]): BeatP
     label: SPEC.label,
     decisions,
     cueCount,
-    actionTool: TOOL_NAME,
+    actionTool: LIVE_TOOL_NAMES,
     shouldActCoverage: SPEC.target.shouldActCoverage,
     shouldActGroupCoverage: SPEC.target.shouldActGroupCoverage,
     argumentMaximums: [{ name: "reset", equals: true, max: SPEC.target.maxResets, label: "reset_count" }],

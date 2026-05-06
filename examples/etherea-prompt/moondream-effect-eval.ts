@@ -9,7 +9,7 @@ import {
 } from "@cue/core";
 import {
   LONG_LIVE_WAN_ACTION_TYPE,
-  LONG_LIVE_WAN_TOOL_NAME
+  LONG_LIVE_WAN_TOOL_NAMES
 } from "./longlive-wan-action-quality.js";
 
 type EvalPolicyName = "etherea-live";
@@ -139,7 +139,7 @@ async function evaluateFixtureEffects(
 ): Promise<MoondreamEffectReport> {
   const items = actionQualityItemsFromDecisions({
     decisions: beatReport.actionTimeline,
-    actionTool: LONG_LIVE_WAN_TOOL_NAME,
+    actionTool: LONG_LIVE_WAN_TOOL_NAMES,
     actionType: LONG_LIVE_WAN_ACTION_TYPE
   });
   const frames = manifest.frames ?? manifest.actionFrames ?? [];

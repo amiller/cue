@@ -34,7 +34,7 @@ export interface BeatPolicyEvalInput {
   label?: string;
   decisions: ReplayDecisionRecord[];
   cueCount?: number;
-  actionTool: string;
+  actionTool: string | string[];
   passTool?: string;
   beats: BeatExpectation[];
   shouldActCoverage?: [number, number];
@@ -101,7 +101,8 @@ export interface BeatPolicyEvalReport {
 export function evaluateBeatPolicy(input: BeatPolicyEvalInput): BeatPolicyEvalReport {
   const passTool = input.passTool ?? "observe.pass";
   const okDecisions = input.decisions.filter((decision) => decision.status === "ok");
-  const actions = okDecisions.filter((decision) => decision.tool === input.actionTool);
+  const actionTools = new Set(Array.isArray(input.actionTool) ? input.actionTool : [input.actionTool]);
+  const actions = okDecisions.filter((decision) => actionTools.has(decision.tool));
   const passes = okDecisions.filter((decision) => decision.tool === passTool);
   const passRate = okDecisions.length === 0 ? 0 : passes.length / okDecisions.length;
   const argumentCounts = countArguments(actions, input.argumentMaximums ?? []);
