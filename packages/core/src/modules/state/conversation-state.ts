@@ -119,6 +119,18 @@ export class ConversationState {
     }
   }
 
+  reset(): void {
+    this.transcriptSegments = [];
+    this.speakerTurns = [];
+    this.observations = [];
+    this.semanticEvents = [];
+    this.signals = {};
+    this.latestFrame = undefined;
+    this.latestVisionDescription = undefined;
+    this.lastTranscriptTimestamp = undefined;
+    this.decisionHistory.clear();
+  }
+
   recordDecision(
     call: ToolCall,
     result: ToolResult,

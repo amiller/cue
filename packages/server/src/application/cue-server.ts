@@ -65,6 +65,7 @@ export interface AgentManifestContext extends RuntimeContext {
 export interface CueServerConfig {
   port?: number;
   staticDir?: string;
+  workflowManifest?: JsonObject | ((context: AgentManifestContext) => JsonObject | Promise<JsonObject>);
   outputs?: CueOutputDefinition[];
   outputProviders?: CueOutputProvider[];
   transcriptionProvider?: TranscriptionProvider;
@@ -224,6 +225,7 @@ interface RouteMatch {
     | "agent"
     | "events"
     | "observations"
+    | "reset"
     | "runtime"
     | "state"
     | "ws"
@@ -375,6 +377,29 @@ export class CueServer {
       const observations = normalizeObservationRequest(body);
       const results = await this.ingestMany(match.sessionId, observations, "http");
       this.writeJson(response, 200, { sessionId: match.sessionId, results });
+      return;
+    }
+
+    if (request.method === "POST" && match.route === "reset") {
+      const harness = await this.session(match.sessionId);
+      this.markSessionActive(match.sessionId);
+      harness.reset();
+      const snapshot = harness.state.snapshot();
+      this.broadcastSessionEvent(match.sessionId, {
+        type: "session.reset",
+        sessionId: match.sessionId,
+        state: snapshot
+      });
+      this.broadcastSessionEvent(match.sessionId, {
+        type: "state.snapshot",
+        sessionId: match.sessionId,
+        state: snapshot
+      });
+      this.writeJson(response, 200, {
+        sessionId: match.sessionId,
+        state: snapshot,
+        runtime: await this.runtimeSummary(match.sessionId, harness)
+      });
       return;
     }
 
@@ -923,6 +948,12 @@ export class CueServer {
   private async agentManifest(sessionId: string, harness: CueHarness): Promise<JsonObject> {
     const runtime = await this.runtimeSummary(sessionId, harness);
     const recording = this.recording.summary(sessionId);
+    const workflowManifest = await this.workflowManifest({
+      sessionId,
+      harness,
+      runtime,
+      recording
+    });
     const custom = await this.options.config.agentManifest?.({
       sessionId,
       harness,
@@ -959,6 +990,11 @@ export class CueServer {
           description: "Patch session runtime controls such as cues and config-specific profiles.",
           schemaRef: "#/schemas/runtimePatch"
         },
+        reset: {
+          method: "POST",
+          path: sessionPath(sessionId, "reset"),
+          description: "Clear session transcript, observations, events, and decision history."
+        },
         observations: {
           method: "POST",
           path: sessionPath(sessionId, "observations"),
@@ -988,6 +1024,7 @@ export class CueServer {
       },
       runtime,
       recording,
+      ...(workflowManifest ? { workflowManifest } : {}),
       outputs: this.outputRuntime.configuredOutputs() as unknown as JsonObject[],
       outputProviders: summarizeOutputProviders(this.options.config.outputProviders),
       providers: runtime.providers ?? {},
@@ -1009,6 +1046,12 @@ export class CueServer {
     };
   }
 
+  private async workflowManifest(context: AgentManifestContext): Promise<JsonObject | undefined> {
+    const configured = this.options.config.workflowManifest;
+    if (!configured) return undefined;
+    return typeof configured === "function" ? await configured(context) : configured;
+  }
+
   private async session(sessionId: string): Promise<CueHarness> {
     const existing = this.sessions.get(sessionId);
     if (existing) return existing;
@@ -1024,7 +1067,7 @@ export class CueServer {
   private matchRoute(rawUrl: string): RouteMatch | undefined {
     const url = new URL(rawUrl, "http://localhost");
     const match = url.pathname.match(
-      /^\/sessions\/([^/]+)\/(agent|events|observations|runtime|state|ws|transcription|vlm|vision)$/
+      /^\/sessions\/([^/]+)\/(agent|events|observations|reset|runtime|state|ws|transcription|vlm|vision)$/
     );
     if (!match) return undefined;
     return {

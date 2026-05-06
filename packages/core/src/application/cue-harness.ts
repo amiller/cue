@@ -173,6 +173,10 @@ export class CueHarness {
     return result;
   }
 
+  reset(): void {
+    this.state.reset();
+  }
+
   private async runPrograms(
     observation: Observation,
     cue: Heartbeat,

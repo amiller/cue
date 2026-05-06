@@ -90,6 +90,75 @@ test("server accepts observations over HTTP and returns harness results", async 
   }
 });
 
+test("server resets session transcript and decision state", async () => {
+  const llmProvider: LLMProvider = {
+    infer({ state }) {
+      return [
+        {
+          tool: "room.display_conversation_brief",
+          arguments: { summary: state.transcriptText() }
+        }
+      ];
+    }
+  };
+  const server = await startServer({
+    port: 0,
+    createHarness({ sessionId }) {
+      return new CueHarness({
+        sessionId,
+        cues: [new ManualHeartbeat()],
+        programs: [
+          {
+            name: "dashboard",
+            llmProvider,
+            allowedTools: ["room.display_conversation_brief"],
+            triggers: [Triggers.onCue("manual")]
+          }
+        ],
+        tools: [
+          new MappedActionTool({
+            name: "room.display_conversation_brief",
+            description: "Update a compact public room summary.",
+            mapper: (call) => [{ type: "dashboard.update", payload: call.arguments }]
+          })
+        ]
+      });
+    }
+  });
+
+  try {
+    const observationResponse = await fetch(`${server.url()}/sessions/demo/observations`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(transcriptObservation("Reset should clear this.", { timestamp: 1 }))
+    });
+    assert.equal(observationResponse.status, 200);
+
+    const resetResponse = await fetch(`${server.url()}/sessions/demo/reset`, {
+      method: "POST"
+    });
+    assert.equal(resetResponse.status, 200);
+    const resetBody = (await resetResponse.json()) as {
+      state: { transcript: string; decisionCount: number; traceCount: number };
+    };
+    assert.equal(resetBody.state.transcript, "");
+    assert.equal(resetBody.state.decisionCount, 0);
+    assert.equal(resetBody.state.traceCount, 0);
+
+    const stateResponse = await fetch(`${server.url()}/sessions/demo/state`);
+    const stateBody = (await stateResponse.json()) as {
+      state: { transcript: string };
+      decisionHistory: unknown[];
+      decisionTrace: unknown[];
+    };
+    assert.equal(stateBody.state.transcript, "");
+    assert.equal(stateBody.decisionHistory.length, 0);
+    assert.equal(stateBody.decisionTrace.length, 0);
+  } finally {
+    await server.close();
+  }
+});
+
 test("server streams Cue session events over WebSocket", async () => {
   const llmProvider: LLMProvider = {
     infer({ state }) {
@@ -585,6 +654,44 @@ test("server exposes an agent manifest and config-specific runtime profile", asy
     };
     assert.equal(runtimeBody.runtime.profile.temperature, 0.9);
     assert.equal(runtimeBody.runtime.profile.policy, "more responsive");
+  } finally {
+    await server.close();
+  }
+});
+
+test("server exposes configured workflow manifest through the agent manifest", async () => {
+  const workflowManifest = {
+    schemaVersion: "cue.workflow.v1",
+    id: "test-workflow",
+    outputs: [{ id: "test_output", kind: "text" }]
+  };
+  const server = await startServer({
+    port: 0,
+    workflowManifest,
+    createHarness({ sessionId }) {
+      return new CueHarness({
+        sessionId,
+        cues: [new ManualHeartbeat()],
+        programs: [],
+        tools: []
+      });
+    }
+  });
+
+  try {
+    const manifestResponse = await fetch(`${server.url()}/sessions/demo/agent`);
+    assert.equal(manifestResponse.status, 200);
+    const manifest = (await manifestResponse.json()) as {
+      workflowManifest: {
+        schemaVersion: string;
+        id: string;
+        outputs: Array<{ id: string; kind: string }>;
+      };
+    };
+
+    assert.equal(manifest.workflowManifest.schemaVersion, "cue.workflow.v1");
+    assert.equal(manifest.workflowManifest.id, "test-workflow");
+    assert.equal(manifest.workflowManifest.outputs[0]?.id, "test_output");
   } finally {
     await server.close();
   }
