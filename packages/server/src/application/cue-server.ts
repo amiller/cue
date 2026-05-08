@@ -287,7 +287,7 @@ export class CueServer {
           return;
         }
         if (match.route === "transcription") {
-          this.handleTranscriptionWebSocket(match.sessionId, ws);
+          this.handleTranscriptionWebSocket(match.sessionId, ws, request.url);
           return;
         }
         if (match.route === "vlm" || match.route === "vision") {
@@ -484,7 +484,11 @@ export class CueServer {
     }
   }
 
-  private handleTranscriptionWebSocket(sessionId: string, ws: WebSocket): void {
+  private handleTranscriptionWebSocket(
+    sessionId: string,
+    ws: WebSocket,
+    requestUrl?: string
+  ): void {
     const config = this.options.config.transcriptionProvider;
     if (config?.provider === "custom") {
       this.handleCustomTranscriptionWebSocket(sessionId, ws, config);
@@ -501,7 +505,10 @@ export class CueServer {
       return;
     }
 
-    const deepgramConfig = config.deepgram ?? {};
+    const deepgramConfig = deepgramConfigWithRequestOverrides(
+      config.deepgram ?? {},
+      requestUrl
+    );
     const apiKey = deepgramConfig.apiKey ?? process.env.DEEPGRAM_API_KEY;
     if (!apiKey) {
       ws.send(JSON.stringify({ type: "error", error: "DEEPGRAM_API_KEY is required." }));
@@ -1593,6 +1600,34 @@ function deepgramUrl(config: DeepgramTranscriptionConfig): string {
     url.searchParams.set("utterance_end_ms", String(config.utteranceEndMs));
   }
   return url.toString();
+}
+
+function deepgramConfigWithRequestOverrides(
+  base: DeepgramTranscriptionConfig,
+  rawUrl: string | undefined
+): DeepgramTranscriptionConfig {
+  if (!rawUrl) return base;
+
+  const params = new URL(rawUrl, "http://localhost").searchParams;
+  const overrides: DeepgramTranscriptionConfig = {};
+
+  const encoding = params.get("encoding");
+  if (encoding) overrides.encoding = encoding;
+
+  const sampleRate = numberParam(params, "sample_rate");
+  if (sampleRate !== undefined) overrides.sampleRate = sampleRate;
+
+  const channels = numberParam(params, "channels");
+  if (channels !== undefined) overrides.channels = channels;
+
+  return Object.keys(overrides).length > 0 ? { ...base, ...overrides } : base;
+}
+
+function numberParam(params: URLSearchParams, name: string): number | undefined {
+  const raw = params.get(name);
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : undefined;
 }
 
 function deepgramWords(value: JsonObject["words"] | undefined): TranscriptWord[] | undefined {

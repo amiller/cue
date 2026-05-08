@@ -788,9 +788,6 @@ test("deepgramTranscriptionProvider emits stream idle observations", async () =>
     transcriptionProvider: deepgramTranscriptionProvider({
       apiKey: "test-key",
       url: deepgramUrl,
-      encoding: "linear16",
-      sampleRate: 48000,
-      channels: 1,
       idleTimeoutSeconds: 0.05
     }),
     createHarness({ sessionId }) {
@@ -819,7 +816,9 @@ test("deepgramTranscriptionProvider emits stream idle observations", async () =>
   });
 
   try {
-    const ws = new WebSocket(`${server.url().replace("http", "ws")}/sessions/demo/transcription`);
+    const ws = new WebSocket(
+      `${server.url().replace("http", "ws")}/sessions/demo/transcription?encoding=linear16&sample_rate=48000&channels=1`
+    );
     await waitForOpen(ws);
     await waitForMessage(ws, (candidate: { type: string }) => candidate.type === "transcriber.ready");
     const idle = await waitForMessage<{
