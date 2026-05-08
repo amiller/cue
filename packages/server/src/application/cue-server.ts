@@ -766,15 +766,19 @@ export class CueServer {
 
     const isFinal = Boolean(message.is_final);
     const speechFinal = Boolean(message.speech_final);
-    ws.send(
-      JSON.stringify({
-        type: "transcript",
-        transcript,
-        isFinal,
-        speechFinal,
-        provider: "deepgram"
-      })
-    );
+    const transcriptMessage: JsonObject = {
+      type: "transcript",
+      sessionId,
+      text: transcript,
+      transcript,
+      isFinal,
+      speechFinal,
+      provider: "deepgram",
+      live: true,
+      timestamp: now()
+    };
+    this.sendWebSocketJson(ws, transcriptMessage);
+    this.broadcastSessionEvent(sessionId, transcriptMessage);
 
     if (!isFinal && !speechFinal && !streamState.config.ingestInterim) return;
 

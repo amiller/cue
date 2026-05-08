@@ -838,6 +838,85 @@ test("deepgramTranscriptionProvider emits stream idle observations", async () =>
   }
 });
 
+test("deepgramTranscriptionProvider broadcasts live transcript previews to event subscribers", async () => {
+  const deepgram = new WebSocketServer({ port: 0 });
+  const deepgramAddress = deepgram.address();
+  assert.ok(deepgramAddress && typeof deepgramAddress === "object");
+  const deepgramUrl = `ws://127.0.0.1:${deepgramAddress.port}/listen`;
+  deepgram.on("connection", (ws) => {
+    setTimeout(() => {
+      ws.send(
+        JSON.stringify({
+          type: "Results",
+          is_final: false,
+          speech_final: false,
+          channel: {
+            alternatives: [
+              {
+                transcript: "fast live words"
+              }
+            ]
+          }
+        })
+      );
+    }, 10);
+  });
+
+  const server = await startServer({
+    port: 0,
+    transcriptionProvider: deepgramTranscriptionProvider({
+      apiKey: "test-key",
+      url: deepgramUrl,
+      interimResults: true
+    }),
+    createHarness({ sessionId }) {
+      return new CueHarness({
+        sessionId,
+        cues: [],
+        programs: [],
+        tools: []
+      });
+    }
+  });
+
+  let eventsWs: WebSocket | undefined;
+  let transcriptionWs: WebSocket | undefined;
+  try {
+    eventsWs = new WebSocket(`${server.url().replace("http", "ws")}/sessions/demo/events`);
+    const eventsReady = waitForMessage(
+      eventsWs,
+      (candidate: { type: string }) => candidate.type === "ready"
+    );
+    await waitForOpen(eventsWs);
+    await eventsReady;
+
+    const eventTranscript = waitForMessage<{
+      type: string;
+      text?: string;
+      transcript?: string;
+      isFinal?: boolean;
+      live?: boolean;
+    }>(
+      eventsWs,
+      (candidate) => candidate.type === "transcript" && candidate.live === true
+    );
+
+    transcriptionWs = new WebSocket(`${server.url().replace("http", "ws")}/sessions/demo/transcription`);
+    await waitForOpen(transcriptionWs);
+
+    const eventMessage = await eventTranscript;
+    assert.equal(eventMessage.text, "fast live words");
+    assert.equal(eventMessage.transcript, "fast live words");
+    assert.equal(eventMessage.isFinal, false);
+    assert.equal(eventMessage.live, true);
+  } finally {
+    eventsWs?.close();
+    transcriptionWs?.close();
+    await server.close();
+    await closeWebSocketServer(deepgram);
+  }
+});
+
 test("server accepts a custom vlmProvider", async () => {
   const llmProvider: LLMProvider = {
     infer({ state }) {
