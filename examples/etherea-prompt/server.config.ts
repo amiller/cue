@@ -313,6 +313,42 @@ function realtimeVideoPromptTool(options: {
   });
 }
 
+async function forwardPromptActionToEaselAgent(
+  action: { type: string; payload?: unknown },
+  sessionId: string
+): Promise<void> {
+  if (action.type !== ACTION_TYPE) return;
+  const payload = isRecord(action.payload) ? action.payload : {};
+  const prompt = stringFrom(payload.prompt);
+  if (!prompt) return;
+
+  const endpoint =
+    process.env.EASEL_AGENT_CUE_EVENTS_URL ?? "http://127.0.0.1:8765/api/cue/events";
+  const slot = process.env.EASEL_AGENT_LONGLIVE_SLOT ?? "longlive.main";
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sessionId,
+      type: "prompt.update",
+      prompt,
+      targets: [slot],
+      reset: payload.reset === true,
+      source: {
+        kind: "cue",
+        actionType: action.type,
+        cue: stringFrom(payload.cue),
+        promptVersion: stringFrom(payload.promptVersion)
+      }
+    })
+  });
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Easel Agent cue event failed ${response.status}: ${body}`);
+  }
+}
+
 export default {
   port: manifestServerNumber("port", 8792),
   staticDir: resolve("examples/playground/public"),
@@ -387,8 +423,9 @@ export default {
       tools: [createScenePromptTool(), updateScenePromptTool()]
     });
   },
-  onAction(action, context) {
+  async onAction(action, context) {
     console.log(`[${context.sessionId}] ${JSON.stringify(action)}`);
+    await forwardPromptActionToEaselAgent(action, context.sessionId);
   },
   runtimeState({ sessionId }) {
     return {

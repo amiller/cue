@@ -10,6 +10,7 @@ dist/
 .cue/runs/
 .cue/evals/
 .cue/autoresearch/
+.cue/
 *.tsbuildinfo
 __pycache__/
 .pytest_cache/
