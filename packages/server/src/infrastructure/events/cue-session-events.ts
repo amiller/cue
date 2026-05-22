@@ -1,10 +1,11 @@
-import { Action, HarnessResult, JsonObject, Observation } from "@cue/core";
+import { Action, HarnessResult, JsonObject, Observation, type DecisionTraceEntry } from "@cue/core";
 
 export interface SessionObservationEventInput {
   sessionId: string;
   observation: Observation;
   result: HarnessResult;
   fullTranscript: string;
+  decisionTrace?: DecisionTraceEntry[];
 }
 
 export function buildSessionObservationEvents(input: SessionObservationEventInput): JsonObject[] {
@@ -18,6 +19,10 @@ export function buildSessionObservationEvents(input: SessionObservationEventInpu
 
   if (input.observation.type === "transcript.segment") {
     events.push(transcriptEvent(input.sessionId, input.observation, input.fullTranscript));
+  }
+
+  for (const trace of input.decisionTrace ?? []) {
+    events.push(decisionEvent(input.sessionId, trace));
   }
 
   const actions = input.result.toolResults.flatMap((toolResult) => toolResult.actions);
@@ -63,6 +68,47 @@ export function buildSessionObservationEvents(input: SessionObservationEventInpu
   return events;
 }
 
+function decisionEvent(sessionId: string, trace: DecisionTraceEntry): JsonObject {
+  const args = objectRecord(trace.call.arguments) ?? {};
+  const prompt = typeof args.prompt === "string" ? args.prompt : undefined;
+  const rationale =
+    stringValue(args.rationale) ??
+    stringValue(args.reason) ??
+    stringValue(trace.call.reason) ??
+    stringValue(trace.result.error) ??
+    "";
+  const sourceTranscript =
+    stringValue(trace.sourceWindow?.transcript) ??
+    sourceTranscriptFromActions(trace.result.actions) ??
+    "";
+  const llmRequest = objectRecord(objectRecord(trace.call.metadata)?.llmRequest);
+
+  const event: JsonObject = {
+    type: "decision",
+    sessionId,
+    tool: trace.call.tool,
+    callId: trace.call.id,
+    status: trace.result.status,
+    timestamp: trace.call.timestamp,
+    program: trace.call.program ?? null,
+    cue: trace.cue as unknown as JsonObject,
+    observationId: trace.observationId ?? null,
+    eligibleToolNames: trace.eligibleToolNames,
+    arguments: args as JsonObject,
+    rationale,
+    prompt: prompt ?? sourcePromptFromActions(trace.result.actions) ?? "",
+    reset: resetFromActions(trace.result.actions),
+    sourceTranscript,
+    actions: trace.result.actions as unknown as JsonObject[],
+    actionTypes: trace.result.actions.map((action) => action.type),
+    provider: stringValue(llmRequest?.provider) ?? null,
+    model: stringValue(llmRequest?.model) ?? null
+  };
+  const metadata = objectRecord(trace.call.metadata);
+  if (metadata) event.metadata = metadata as JsonObject;
+  return event;
+}
+
 export function buildPromptEventFromAction(
   sessionId: string,
   action: Action
@@ -103,4 +149,30 @@ function objectRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function sourcePromptFromActions(actions: Action[]): string | undefined {
+  for (const action of actions) {
+    const payload = objectRecord(action.payload);
+    const prompt = stringValue(payload?.prompt);
+    if (prompt) return prompt;
+  }
+  return undefined;
+}
+
+function sourceTranscriptFromActions(actions: Action[]): string | undefined {
+  for (const action of actions) {
+    const payload = objectRecord(action.payload);
+    const sourceTranscript = stringValue(payload?.sourceTranscript);
+    if (sourceTranscript) return sourceTranscript;
+  }
+  return undefined;
+}
+
+function resetFromActions(actions: Action[]): boolean {
+  return actions.some((action) => objectRecord(action.payload)?.reset === true);
 }

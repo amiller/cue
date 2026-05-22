@@ -4,11 +4,21 @@ import type {
   CueOutputProvider,
   OutputProviderActionContext
 } from "../../../application/cue-server.js";
+import {
+  VIDEO_SCENE_CREATE_ACTION_TYPE,
+  buildVideoOutputMetadata,
+  longliveWanPromptProfileV1,
+  type VideoPromptProfile,
+  videoPromptActionTypes
+} from "../../../modules/video/video-output-profile.js";
 
 export interface ScopeLongLiveOutputProviderConfig {
   name?: string;
   outputId?: string;
   label?: string;
+  model?: string;
+  modelVersion?: string;
+  promptProfile?: VideoPromptProfile;
   scopeUrl?: string;
   whepUrl?: string;
   rtmpUrl?: string;
@@ -17,6 +27,7 @@ export interface ScopeLongLiveOutputProviderConfig {
   width?: number;
   height?: number;
   actionType?: string;
+  actionTypes?: string[];
   dryRun?: boolean;
   failOnError?: boolean;
 }
@@ -27,6 +38,8 @@ export function scopeLongLiveOutputProvider(
   const providerName = config.name ?? "scope.longlive";
   const outputId = config.outputId ?? "etherea_video";
   const actionType = config.actionType ?? "video.update_prompt";
+  const actionTypes = config.actionTypes ?? [...new Set([...videoPromptActionTypes(), actionType])];
+  const promptProfile = config.promptProfile ?? longliveWanPromptProfileV1;
   const pipelineId = config.pipelineId ?? "longlive";
   const streamPath = config.streamPath ?? "longlive";
 
@@ -40,22 +53,27 @@ export function scopeLongLiveOutputProvider(
         label: config.label ?? "Etherea Video",
         provider: providerName,
         transport: "whep",
-        metadata: {
+        metadata: buildVideoOutputMetadata({
+          model: config.model ?? "longlive-wan",
+          modelVersion: config.modelVersion,
+          promptProfile,
+          values: {
           pipelineId,
           streamPath
-        }
+          }
+        })
       }
     ],
     parameters: {
       prompt: {
         type: "string",
         description: "Realtime LongLive/Wan prompt text.",
-        mutableBy: [actionType]
+        mutableBy: actionTypes
       },
       reset: {
         type: "boolean",
         description: "Reset generation cache for a hard visual cut.",
-        mutableBy: [actionType]
+        mutableBy: actionTypes
       },
       seed: {
         type: "integer",
@@ -79,23 +97,25 @@ export function scopeLongLiveOutputProvider(
       }
     },
     actions: {
-      [actionType]: {
+      ...Object.fromEntries(actionTypes.map((type) => [type, {
         description: "Apply a Cue realtime prompt action to Scope/LongLive.",
         method: "POST",
         endpoint: "/api/v1/rtmp/parameters",
         parameters: ["prompt", "reset", "seed", "denoising"]
-      }
+      }]))
     },
     available() {
-      return [scopeLongLiveAvailability(config, { outputId, providerName, pipelineId, streamPath })];
+      return [scopeLongLiveAvailability(config, { outputId, providerName, pipelineId, streamPath, promptProfile })];
     },
     async handleAction(action, context) {
       await applyScopeLongLiveAction(action, context, config, {
         actionType,
+        actionTypes,
         outputId,
         providerName,
         pipelineId,
-        streamPath
+        streamPath,
+        promptProfile
       });
     }
   };
@@ -108,6 +128,7 @@ function scopeLongLiveAvailability(
     providerName: string;
     pipelineId: string;
     streamPath: string;
+    promptProfile: VideoPromptProfile;
   }
 ): CueOutputAvailability {
   const scopeUrl = resolvedScopeUrl(config);
@@ -120,13 +141,18 @@ function scopeLongLiveAvailability(
     provider: resolved.providerName,
     transport: "whep",
     ...(whepUrl ? { url: whepUrl, status: "available" } : { status: "pending" }),
-    metadata: compactJson({
-      scopeUrl,
-      rtmpUrl,
-      pipelineId: resolved.pipelineId,
-      streamPath: resolved.streamPath,
-      width: config.width ?? 832,
-      height: config.height ?? 480
+    metadata: buildVideoOutputMetadata({
+      model: config.model ?? "longlive-wan",
+      modelVersion: config.modelVersion,
+      promptProfile: resolved.promptProfile,
+      values: {
+        scopeUrl,
+        rtmpUrl,
+        pipelineId: resolved.pipelineId,
+        streamPath: resolved.streamPath,
+        width: config.width ?? 832,
+        height: config.height ?? 480
+      }
     })
   };
 }
@@ -137,17 +163,22 @@ async function applyScopeLongLiveAction(
   config: ScopeLongLiveOutputProviderConfig,
   resolved: {
     actionType: string;
+    actionTypes: string[];
     outputId: string;
     providerName: string;
     pipelineId: string;
     streamPath: string;
+    promptProfile: VideoPromptProfile;
   }
 ): Promise<void> {
-  if (action.type !== resolved.actionType) return;
+  if (!resolved.actionTypes.includes(action.type)) return;
 
   const payload = objectRecord(action.payload);
   const prompt = typeof payload?.prompt === "string" ? payload.prompt : "";
-  const reset = payload?.reset === true;
+  const reset =
+    payload?.reset === true ||
+    payload?.cacheFlush === true ||
+    action.type === VIDEO_SCENE_CREATE_ACTION_TYPE;
   const scopeUrl = resolvedScopeUrl(config);
   const availability = scopeLongLiveAvailability(config, resolved);
 
@@ -171,12 +202,16 @@ async function applyScopeLongLiveAction(
   }
 
   try {
+    const startedAt = Date.now();
     await postJson(`${scopeUrl}/api/v1/rtmp/parameters`, {
       prompts: prompt,
       ...(reset ? { reset_cache: true } : {}),
       ...optionalNumberPayload(payload, "seed"),
       ...optionalNumberPayload(payload, "denoising")
     });
+    console.log(
+      `[scope.longlive] prompt applied output=${resolved.outputId} reset=${reset} durationMs=${Date.now() - startedAt}`
+    );
     context.sendEvent({
       ...outputStatusEvent(resolved, "applied", "Scope prompt parameters updated."),
       prompt,
@@ -185,6 +220,7 @@ async function applyScopeLongLiveAction(
     });
   } catch (error) {
     const message = String((error as Error)?.message ?? error);
+    console.error(`[scope.longlive] prompt failed output=${resolved.outputId}: ${message}`);
     context.sendEvent({
       ...outputStatusEvent(resolved, "error", message),
       prompt,

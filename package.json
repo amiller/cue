@@ -11,7 +11,7 @@
   "description": "An MCP-friendly realtime cue harness for multimodal streams and model-selected tools.",
   "scripts": {
     "build": "pnpm -r run build && tsc -p tsconfig.json",
-    "test": "pnpm build && find packages examples -name '*.test.ts' -print0 | xargs -0 node --import tsx --test",
+    "test": "pnpm build && node scripts/run-tests.mjs",
     "server": "pnpm --filter @cue/server run build && tsx packages/server/src/application/cue-server.cli.ts",
     "mcp": "pnpm --filter @cue/mcp run build && tsx packages/mcp/src/application/cue-mcp.cli.ts",
     "mcp:etherea": "CUE_SERVER_URL=http://localhost:8792 pnpm run mcp",
@@ -19,6 +19,9 @@
     "playground:etherea": "pnpm run server -- examples/etherea-prompt/server.config.ts",
     "eval:poem": "pnpm build && tsx examples/etherea-prompt/poem-eval.ts",
     "eval:stories": "pnpm build && tsx examples/etherea-prompt/story-eval.ts",
+    "eval:podcasts": "pnpm build && tsx examples/etherea-prompt/podcast-eval.ts",
+    "eval:podcast-promote": "pnpm build && tsx examples/etherea-prompt/podcast-promote-candidates.ts",
+    "eval:podcast-quality": "pnpm build && tsx examples/etherea-prompt/podcast-retroactive-quality-eval.ts",
     "eval:action-quality": "pnpm build && tsx examples/etherea-prompt/action-quality-eval.ts",
     "eval:longlive-render": "pnpm build && tsx examples/etherea-prompt/longlive-scope-render-eval.ts",
     "eval:moondream-effects": "pnpm build && tsx examples/etherea-prompt/moondream-effect-eval.ts",

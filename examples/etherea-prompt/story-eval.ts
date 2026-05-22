@@ -24,7 +24,7 @@ import {
 import type { CueServerConfig } from "@cue/server";
 
 const TOOL_NAME = "video.update_realtime_prompt";
-const LIVE_TOOL_NAMES = ["video.create_scene", "video.update_scene", TOOL_NAME];
+const LIVE_TOOL_NAMES = ["video.create_scene", "video.update_scene"];
 const ACTION_TYPE = "video.update_prompt";
 
 type EvalPolicyName = "target" | "always-act" | "all-pass" | "etherea-live";

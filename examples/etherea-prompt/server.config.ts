@@ -19,7 +19,11 @@ import {
 } from "@cue/core";
 import {
   type CueOutputDefinition,
+  type CueOutputProvider,
+  VIDEO_SCENE_CREATE_ACTION_TYPE,
+  VIDEO_SCENE_UPDATE_ACTION_TYPE,
   deepgramTranscriptionProvider,
+  ltxVideoOutputProvider,
   moondreamVLMProvider,
   type MoondreamVisionProbe,
   scopeLongLiveOutputProvider,
@@ -34,19 +38,28 @@ import {
 
 const CREATE_SCENE_TOOL_NAME = "video.create_scene";
 const UPDATE_SCENE_TOOL_NAME = "video.update_scene";
+const PASS_TOOL_NAME = "observe.pass";
+const CACHE_FLUSH_TOOL_NAME = "video.cache_flush";
 const LEGACY_TOOL_NAME = "video.update_realtime_prompt";
-const PROMPT_TOOL_NAMES = [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME] as const;
+const CACHE_FLUSH_ACTION_TYPE = "video.cache_flush";
+const workflowManifest = readWorkflowManifest(resolve("etherea.cue"));
+const CACHE_FLUSH_ENABLED = manifestProgramToolNames().includes(CACHE_FLUSH_TOOL_NAME);
+const PROMPT_TOOL_NAMES = CACHE_FLUSH_ENABLED
+  ? [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME, CACHE_FLUSH_TOOL_NAME]
+  : [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME];
 const PROMPT_HISTORY_TOOL_NAMES = [
   CREATE_SCENE_TOOL_NAME,
   UPDATE_SCENE_TOOL_NAME,
+  CACHE_FLUSH_TOOL_NAME,
   LEGACY_TOOL_NAME
 ];
 const ACTION_TYPE = "video.update_prompt";
-const workflowManifest = readWorkflowManifest(resolve("etherea.cue"));
+const VIDEO_OUTPUT_PROVIDER = process.env.CUE_VIDEO_OUTPUT_PROVIDER === "ltx" ? "ltx" : "longlive";
 
 const systemPrompt = ethereaSystemPromptForCue({
   createSceneTool: CREATE_SCENE_TOOL_NAME,
-  updateSceneTool: UPDATE_SCENE_TOOL_NAME
+  updateSceneTool: UPDATE_SCENE_TOOL_NAME,
+  ...(CACHE_FLUSH_ENABLED ? { cacheFlushTool: CACHE_FLUSH_TOOL_NAME } : {})
 });
 const ethereaVLMProvider = createEthereaVLMProvider();
 
@@ -173,7 +186,7 @@ const ETHEREA_PROFILE_SCHEMA: JsonObject = {
       minimum: 0,
       maximum: 100,
       description:
-        "Deprecated no-op retained for old profiles. Coalescing and model policy now control pass/action cadence."
+        "Deprecated no-op retained for old profiles. Prompt cadence is handled by Cue/model policy, not hidden eligibility."
     },
     shortLineMinimumTranscriptSegmentsBetweenPrompts: {
       type: "integer",
@@ -213,6 +226,10 @@ const llmProvider = new CerebrasLLMProvider({
   },
   maxCompletionTokens: (args) => profileFor(args.sessionId).maxCompletionTokens,
   temperature: (args) => profileFor(args.sessionId).temperature,
+  maxRetries: numberFromEnv("CEREBRAS_MAX_RETRIES") ?? 6,
+  retryInitialDelayMs: numberFromEnv("CEREBRAS_RETRY_INITIAL_DELAY_MS") ?? 1000,
+  retryMaxDelayMs: numberFromEnv("CEREBRAS_RETRY_MAX_DELAY_MS") ?? 15000,
+  retryJitterMs: numberFromEnv("CEREBRAS_RETRY_JITTER_MS") ?? 500,
   debug: {
     includePrompt: process.env.CUE_DEBUG_PROMPTS !== "false"
   }
@@ -222,11 +239,18 @@ function createScenePromptTool(): MappedActionTool {
   return realtimeVideoPromptTool({
     name: CREATE_SCENE_TOOL_NAME,
     reset: true,
-    description: [
-      "Create a new LongLive realtime video scene.",
-      "Use this for the first prompt, an explicit reset/switch/show request, or a fundamentally different subject, setting, or focal world.",
-      "This tool always maps to reset=true. Ignore prior scene elements unless the transcript explicitly asks to preserve them."
-    ]
+    description:
+      VIDEO_OUTPUT_PROVIDER === "ltx"
+        ? [
+            "Create a new LTX video generation scene.",
+            "Use this for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.",
+            "This tool maps to a new LTX generation job. Ignore prior scene elements unless the transcript explicitly asks to preserve them."
+          ]
+        : [
+            "Create a new LongLive realtime video scene.",
+            "Use this for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.",
+            "This tool always maps to reset=true. Ignore prior scene elements unless the transcript explicitly asks to preserve them."
+          ]
   });
 }
 
@@ -234,12 +258,80 @@ function updateScenePromptTool(): MappedActionTool {
   return realtimeVideoPromptTool({
     name: UPDATE_SCENE_TOOL_NAME,
     reset: false,
-    description: [
-      "Update the current LongLive realtime video scene without a hard cut.",
-      "Use this for continuity, refinement, release, unlocks, recognition, color, lighting, mood, and gradual evolution inside the current visual world.",
-      "This tool always maps to reset=false. It is unavailable before the first scene has been created."
-    ],
+    description:
+      VIDEO_OUTPUT_PROVIDER === "ltx"
+        ? [
+            "Submit a refined LTX scene request using the same visual world as context.",
+            "Use this for continuity, refinement, release, recognition, color, lighting, mood, and gradual evolution inside the current visual world.",
+            "Use this as a same-world refresh when a long-running scene has become visually sticky but the transcript has not asked for a hard reset.",
+            "LTX continuity is advisory unless the configured runtime conditions on prior frames. It is unavailable before the first scene has been created."
+          ]
+        : [
+            "Update the current LongLive realtime video scene without a hard cut.",
+            "Use this for continuity, refinement, release, unlocks, recognition, color, lighting, mood, and gradual evolution inside the current visual world.",
+            "Use this as a same-world refresh when a long-running scene has become visually sticky but the transcript has not asked for a hard reset.",
+            "This tool always maps to reset=false. It is unavailable before the first scene has been created."
+          ],
     requireExistingPrompt: true
+  });
+}
+
+function cacheFlushPromptTool(): MappedActionTool {
+  return new MappedActionTool({
+    name: CACHE_FLUSH_TOOL_NAME,
+    description: [
+      "Flush the LongLive generator cache while preserving the current prompt and semantic scene.",
+      "Use this after a long pass streak when the current scene is probably visually sticky but the transcript has not asked for a hard reset or a new prompt.",
+      "Do not use this before the first scene exists, for new semantic content that needs a rewritten prompt, or for explicit reset/switch/new-scene requests.",
+      "This maps to reset_cache=true with the current prompt, not to a semantic create_scene reset."
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        rationale: {
+          type: "string",
+          description: "Brief reason the generator cache should be refreshed without changing scenes."
+        },
+        suggestions: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional short follow-up phrases a speaker could say next."
+        }
+      }
+    },
+    cooldownSeconds: Number(process.env.CUE_PROMPT_COOLDOWN_SECONDS ?? 0),
+    eligibility: (context) => {
+      if (VIDEO_OUTPUT_PROVIDER !== "longlive") {
+        return { eligible: false, reason: "cache flush is only supported for LongLive output" };
+      }
+      const eligibility = ethereaPromptEligibility(context);
+      if (!eligibility.eligible) return eligibility;
+      if (!latestPromptPayload(context)?.prompt) {
+        return { eligible: false, reason: "cache flush requires an existing prompt" };
+      }
+      return eligibility;
+    },
+    mapper: (call, context) => {
+      const previous = latestPromptPayload(context);
+      const sourceTranscript = sourceTranscriptForContext(context);
+      return [
+        {
+          type: CACHE_FLUSH_ACTION_TYPE,
+          payload: {
+            prompt: previous?.prompt ?? ETHEREA_DEFAULT_PROMPT,
+            reset: false,
+            cacheFlush: true,
+            semanticReset: false,
+            rationale: call.arguments.rationale ?? null,
+            suggestions: normalizeSuggestions(call.arguments.suggestions),
+            source: "cue:cache_flush",
+            cue: context.cue?.name ?? null,
+            promptVersion: ETHEREA_PROMPT_VERSION,
+            sourceTranscript
+          }
+        }
+      ];
+    }
   });
 }
 
@@ -253,30 +345,18 @@ function realtimeVideoPromptTool(options: {
     name: options.name,
     description: [
       ...options.description,
-      "Use this only for a stable semantic turn that should anchor several following moments.",
-      "Do not use this merely because recent speech contains a visual noun, poetic metaphor, repetition, or small refinement.",
-      "Do not use this for idle drift unless the runtime profile explicitly enables idle drift.",
-      "Do not use this for ambient conversation, logistics, provider discussion, unclear speech, or line-by-line continuation of the same motif.",
-      "The prompt must be 60-100 words of natural prose describing one continuous video scene, not keyword tags."
+          "Use this only for a stable semantic turn that should anchor several following moments.",
+          "Do not use this merely because recent speech contains a visual noun, poetic metaphor, repetition, or small refinement.",
+          "If several substantial transcript turns have passed and the active scene no longer covers the newest anchors, use the continuity update tool as a same-world refresh instead of continuing to pass.",
+          "Do not use this for idle drift unless the runtime profile explicitly enables idle drift.",
+          "Do not use this for ambient conversation, logistics, provider discussion, unclear speech, or line-by-line continuation of the same motif.",
+      VIDEO_OUTPUT_PROVIDER === "ltx"
+        ? "The prompt must be a compact 25-60 word directive for one subject in one setting; put camera, motion, style, and artifact suppression in their dedicated fields."
+        : "The prompt must be 60-100 words of natural prose describing one continuous video scene, not keyword tags."
     ].join(" "),
     inputSchema: {
       type: "object",
-      properties: {
-        prompt: {
-          type: "string",
-          description:
-            "Complete LongLive video prompt, 60-100 words of natural language prose. The prompt text itself must preserve 2-4 central source anchors from the transcript when they carry the scene. If the source anchor is a paired phrase such as 'X of Y' or 'X from Y', keep both important terms. If you use a metaphor or synonym, keep the original source terms in the prose too. Do not leave anchors only in rationale. Do not quote transcript phrases, do not ask for language artifacts, and avoid prompt terms like words, text, letters, writing, script, inscription, readable, or legible. Do not use workaround phrases like 'not as words'; describe the positive visual form directly. Verify the prompt field itself contains the chosen anchors before calling this tool."
-        },
-        rationale: {
-          type: "string",
-          description: "Brief reason this cue should update the video prompt."
-        },
-        suggestions: {
-          type: "array",
-          items: { type: "string" },
-          description: "Optional short follow-up phrases a speaker could say next."
-        }
-      },
+      properties: videoPromptToolProperties(),
       required: ["prompt"]
     },
     cooldownSeconds: Number(process.env.CUE_PROMPT_COOLDOWN_SECONDS ?? 0),
@@ -296,9 +376,13 @@ function realtimeVideoPromptTool(options: {
 
       return [
         {
-          type: ACTION_TYPE,
+          type: videoPromptActionType(options.reset),
           payload: {
-            prompt: call.arguments.prompt,
+            prompt: sanitizeVideoPrompt(call.arguments.prompt),
+            ...optionalVideoPromptField(call.arguments, "camera"),
+            ...optionalVideoPromptField(call.arguments, "motion"),
+            ...optionalVideoPromptField(call.arguments, "style"),
+            ...optionalVideoPromptField(call.arguments, "negativePrompt"),
             reset: options.reset,
             rationale: call.arguments.rationale ?? null,
             suggestions: normalizeSuggestions(call.arguments.suggestions),
@@ -354,20 +438,7 @@ export default {
   staticDir: resolve("examples/playground/public"),
   workflowManifest,
   outputs: manifestOutputs(),
-  outputProviders: [
-    scopeLongLiveOutputProvider({
-      outputId: manifestScopeOutputProviderString("outputId", "etherea_video"),
-      label: manifestOutputLabel("etherea_video", "Etherea Video"),
-      scopeUrl: manifestEnvString("scopeUrlEnv") ?? process.env.SCOPE_URL,
-      whepUrl: manifestEnvString("whepUrlEnv") ?? process.env.SCOPE_WHEP_URL,
-      rtmpUrl: manifestEnvString("rtmpUrlEnv") ?? process.env.RTMP_URL,
-      pipelineId: manifestEnvDefaultString("pipelineId", "longlive"),
-      streamPath: manifestEnvDefaultString("streamPath", "longlive"),
-      width: numberFromEnv("CUE_SCOPE_WIDTH") ?? manifestScopeSize("width", 832),
-      height: numberFromEnv("CUE_SCOPE_HEIGHT") ?? manifestScopeSize("height", 480),
-      dryRun: process.env.CUE_SCOPE_DRY_RUN === "true"
-    })
-  ],
+  outputProviders: [createVideoOutputProvider()],
   recording: {
     enabled:
       process.env.CUE_RECORDING_ENABLED !== "false" &&
@@ -420,7 +491,11 @@ export default {
           triggers: [Triggers.onCue(...triggerNames)]
         }
       ],
-      tools: [createScenePromptTool(), updateScenePromptTool()]
+      tools: [
+        createScenePromptTool(),
+        updateScenePromptTool(),
+        ...(CACHE_FLUSH_ENABLED ? [cacheFlushPromptTool()] : [])
+      ]
     });
   },
   async onAction(action, context) {
@@ -458,7 +533,7 @@ export default {
   agentManifest() {
     return {
       ethereaPromptEngine: {
-        tools: [...PROMPT_TOOL_NAMES],
+        tools: [...PROMPT_TOOL_NAMES, PASS_TOOL_NAME],
         action: ACTION_TYPE,
         defaultPrompt: ETHEREA_DEFAULT_PROMPT,
         profileSchema: ETHEREA_PROFILE_SCHEMA,
@@ -472,6 +547,150 @@ export default {
     };
   }
 } satisfies CueServerConfig;
+
+function createVideoOutputProvider(): CueOutputProvider {
+  if (process.env.CUE_VIDEO_OUTPUT_PROVIDER === "ltx") {
+    return ltxVideoOutputProvider({
+      outputId: process.env.CUE_LTX_OUTPUT_ID ?? "etherea_video",
+      label: process.env.CUE_LTX_OUTPUT_LABEL ?? manifestOutputLabel("etherea_video", "Etherea Video"),
+      model: process.env.CUE_LTX_MODEL ?? "ltx-2",
+      modelVersion: process.env.CUE_LTX_MODEL_VERSION,
+      endpointUrl: process.env.CUE_LTX_ENDPOINT_URL,
+      sourceUrl: process.env.CUE_LTX_SOURCE_URL,
+      width: numberFromEnv("CUE_LTX_WIDTH"),
+      height: numberFromEnv("CUE_LTX_HEIGHT"),
+      durationSeconds: numberFromEnv("CUE_LTX_DURATION_SECONDS"),
+      dryRun: process.env.CUE_LTX_DRY_RUN === "true"
+    });
+  }
+
+    return scopeLongLiveOutputProvider({
+    outputId: manifestScopeOutputProviderString("outputId", "etherea_video"),
+    label: manifestOutputLabel("etherea_video", "Etherea Video"),
+    scopeUrl: manifestEnvString("scopeUrlEnv") ?? process.env.SCOPE_URL,
+    whepUrl: manifestEnvString("whepUrlEnv") ?? process.env.SCOPE_WHEP_URL,
+    rtmpUrl: manifestEnvString("rtmpUrlEnv") ?? process.env.RTMP_URL,
+    pipelineId: manifestEnvDefaultString("pipelineId", "longlive"),
+    streamPath: manifestEnvDefaultString("streamPath", "longlive"),
+    width: numberFromEnv("CUE_SCOPE_WIDTH") ?? manifestScopeSize("width", 832),
+    height: numberFromEnv("CUE_SCOPE_HEIGHT") ?? manifestScopeSize("height", 480),
+    actionTypes: [
+      ACTION_TYPE,
+      VIDEO_SCENE_CREATE_ACTION_TYPE,
+      VIDEO_SCENE_UPDATE_ACTION_TYPE,
+      ...(CACHE_FLUSH_ENABLED ? [CACHE_FLUSH_ACTION_TYPE] : [])
+    ],
+    dryRun: process.env.CUE_SCOPE_DRY_RUN === "true"
+  });
+}
+
+function videoPromptActionType(reset: boolean): string {
+  if (VIDEO_OUTPUT_PROVIDER === "ltx") {
+    return reset ? VIDEO_SCENE_CREATE_ACTION_TYPE : VIDEO_SCENE_UPDATE_ACTION_TYPE;
+  }
+  return ACTION_TYPE;
+}
+
+function videoPromptToolProperties(): Record<string, JsonObject> {
+  const shared = {
+    rationale: {
+      type: "string",
+      description: "Brief reason this cue should update the video prompt."
+    },
+    suggestions: {
+      type: "array",
+      items: { type: "string" },
+      description: "Optional short follow-up phrases a speaker could say next."
+    }
+  };
+
+  if (VIDEO_OUTPUT_PROVIDER === "ltx") {
+    return {
+      prompt: {
+        type: "string",
+        description:
+          "Compact LTX scene directive, 25-60 words. Describe one subject in one setting with concrete visual details. Preserve 2-4 central source anchors when they carry the scene. Do not put camera, motion, style, or negative instructions here when those belong in dedicated fields."
+      },
+      camera: {
+        type: "string",
+        description:
+          "Camera direction such as locked tripod, slow push-in, gentle orbit, close establishing shot, or wide static composition."
+      },
+      motion: {
+        type: "string",
+        description:
+          "Specific subject or environmental motion. Prefer slow, stable, visible motion over fast or chaotic action."
+      },
+      style: {
+        type: "string",
+        description:
+          "Visual style, lighting, lens, texture, and palette. Keep it concrete and inspectable."
+      },
+      negativePrompt: {
+        type: "string",
+        description:
+          "Optional comma-separated artifacts to suppress, such as text, letters, hands, fingers, distorted faces, blur, jitter, low detail."
+      },
+      ...shared
+    };
+  }
+
+  return {
+      prompt: {
+        type: "string",
+        description:
+          "Complete LongLive video prompt, 60-100 words of natural language prose. Include camera direction, a visible light source or lighting condition, and a 2-3 color palette. Preserve 2-4 central source anchors from the transcript when they carry the scene. Do not use quotation marks, do not quote transcript phrases, do not wrap names or titles in quotes, do not ask for language artifacts, and avoid prompt terms like words, text, letters, lettering, typography, writing, written, script, inscription, readable, legible, labels, pages, documents, statements, screens, displays, or captions. Do not use workaround phrases like 'not as words'; describe the positive visual form directly. Verify the prompt field itself contains the chosen anchors before calling this tool."
+    },
+    ...shared
+  };
+}
+
+function optionalVideoPromptField(
+  values: Record<string, unknown>,
+  key: "camera" | "motion" | "style" | "negativePrompt"
+): Record<string, string> {
+  const value = values[key];
+  return typeof value === "string" && value.trim() ? { [key]: value } : {};
+}
+
+function sanitizeVideoPrompt(value: unknown): string {
+  const raw = typeof value === "string" ? value : "";
+  return raw
+    .replace(/\bnot as words?\b/gi, "as pulses of light")
+    .replace(/\bcannot be read\b/gi, "appearing as abstract marks")
+    .replace(/[“”"]/g, "")
+    .replace(/(^|[\s([{])'([^']{2,})'(?=$|[\s)\]},.!?:;])/g, "$1$2")
+    .replace(/\bwords?\b/gi, "forms")
+    .replace(/\btext\b/gi, "surface detail")
+    .replace(/\bletters?\b/gi, "marks")
+    .replace(/\blettering\b/gi, "abstract marks")
+    .replace(/\btypography\b/gi, "surface patterns")
+    .replace(/\bwriting\b/gi, "ink marks")
+    .replace(/\bwritten\b/gi, "marked")
+    .replace(/\bscripts?\b/gi, "patterns")
+    .replace(/\binscriptions?\b/gi, "etched patterns")
+    .replace(/\breadable\b/gi, "clear")
+    .replace(/\blegible\b/gi, "clear")
+    .replace(/\blabels?\b/gi, "color markers")
+    .replace(/\blabeled\b/gi, "marked")
+    .replace(/\btags?\b/gi, "small markers")
+    .replace(/\btagged\b/gi, "marked")
+    .replace(/\bsignage\b/gi, "environmental markers")
+    .replace(/\bsigns?\b/gi, "markers")
+    .replace(/\bcaptions?\b/gi, "low light bands")
+    .replace(/\bsubtitles?\b/gi, "low light bands")
+    .replace(/\bdocuments?\b/gi, "paper sheets")
+    .replace(/\bpages?\b/gi, "paper sheets")
+    .replace(/\bnotes?\b/gi, "paper slips")
+    .replace(/\bstatements?\b/gi, "paper forms")
+    .replace(/\bdashboards?\b/gi, "control panels")
+    .replace(/\bscreens?\b/gi, "glowing panels")
+    .replace(/\bdisplays?\b/gi, "light panels")
+    .replace(/\bmarquees?\b/gi, "light bands")
+    .replace(/\btickers?\b/gi, "moving light strips")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 function manifestServerNumber(key: string, fallback: number): number {
   return numberFrom(
@@ -555,6 +774,10 @@ function manifestPromptProgram(): Record<string, unknown> {
     programs[0] ??
     {}
   );
+}
+
+function manifestProgramToolNames(): string[] {
+  return stringArray(manifestPromptProgram().allowedTools);
 }
 
 function manifestAllowedTools(
@@ -865,6 +1088,7 @@ function ethereaPromptData(context: AssemblyContext): Record<string, unknown> {
   return {
     mode,
     recentPrompts: renderRecentPrompts(context, profile),
+    promptState: renderPromptState(context),
     transcript,
     driftDirective: mode === "drift" ? profile.driftDirective : "",
     runtimeInstructions: profile.updatePolicy ? `[RUNTIME POLICY]\n${profile.updatePolicy}` : ""
@@ -933,6 +1157,19 @@ function ethereaPromptEligibility(context: ToolContext): ToolEligibility {
   return { eligible: true };
 }
 
+function transcriptSegmentsSincePrompt(
+  context: PromptSourceContext | ToolContext,
+  decision: PromptDecision
+): number {
+  const observationId = decision.observationId;
+  if (!observationId) return context.state.transcriptSegments.length;
+  const index = context.state.transcriptSegments.findIndex(
+    (segment) => segment.observationId === observationId
+  );
+  if (index < 0) return context.state.transcriptSegments.length;
+  return Math.max(0, context.state.transcriptSegments.length - index - 1);
+}
+
 function liveTranscript(context: PromptSourceContext | ToolContext): string {
   const profile = profileFor(context.sessionId);
   const attention = buildTranscriptAttentionWindow(context.state, {
@@ -993,6 +1230,30 @@ function renderRecentPrompts(
     .join("\n");
 }
 
+function renderPromptState(context: PromptSourceContext | ToolContext): string {
+  const latest = latestPromptDecision(context);
+  const latestPayload = latestPromptPayload(context);
+  const lastDecision = context.state.decisionHistory.recent({
+    includePassSpans: true,
+    maxItems: 1
+  }).at(-1);
+  const passStreak = lastDecision?.kind === "pass_span" ? lastDecision.count : 0;
+  const segmentsSinceLastPrompt = latest
+    ? transcriptSegmentsSincePrompt(context, latest)
+    : context.state.transcriptSegments.length;
+  const cacheFlushAvailable =
+    CACHE_FLUSH_ENABLED && VIDEO_OUTPUT_PROVIDER === "longlive" && Boolean(latestPayload?.prompt);
+  return [
+    "[PROMPT STATE]",
+    `segmentsSinceLastPrompt=${segmentsSinceLastPrompt}`,
+    `currentPassStreak=${passStreak}`,
+    `cacheFlushAvailable=${cacheFlushAvailable}`,
+    CACHE_FLUSH_ENABLED && cacheFlushAvailable && passStreak >= 4
+      ? `If the current prompt is still semantically right but the frame may be sticky, prefer ${CACHE_FLUSH_TOOL_NAME} over another pass.`
+      : "Use pass/update/create according to the action boundary."
+  ].join("\n");
+}
+
 function latestPromptDecision(context: PromptSourceContext | ToolContext): PromptDecision | undefined {
   const decisions = context.state.decisionHistory.recent({
     tools: PROMPT_HISTORY_TOOL_NAMES,
@@ -1001,6 +1262,43 @@ function latestPromptDecision(context: PromptSourceContext | ToolContext): Promp
   });
   const decision = decisions.at(-1);
   return isPromptDecision(decision) ? decision : undefined;
+}
+
+function latestPromptPayload(
+  context: PromptSourceContext | ToolContext
+): { prompt: string; sourceTranscript?: string } | undefined {
+  const decisions = context.state.decisionHistory.recent({
+    tools: PROMPT_HISTORY_TOOL_NAMES,
+    includePassSpans: false,
+    maxItems: 12
+  });
+
+  for (let index = decisions.length - 1; index >= 0; index -= 1) {
+    const decision = decisions[index];
+    if (!isPromptDecision(decision)) continue;
+
+    for (let actionIndex = decision.result.actions.length - 1; actionIndex >= 0; actionIndex -= 1) {
+      const payload = decision.result.actions[actionIndex]?.payload;
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) continue;
+      const prompt = (payload as Record<string, unknown>).prompt;
+      if (typeof prompt !== "string" || !prompt.trim()) continue;
+      const sourceTranscript = (payload as Record<string, unknown>).sourceTranscript;
+      return {
+        prompt: prompt.trim(),
+        sourceTranscript:
+          typeof sourceTranscript === "string" && sourceTranscript.trim()
+            ? sourceTranscript.trim()
+            : undefined
+      };
+    }
+
+    const prompt = decision.call.arguments.prompt;
+    if (typeof prompt === "string" && prompt.trim()) {
+      return { prompt: prompt.trim(), sourceTranscript: decision.sourceWindow?.transcript?.trim() };
+    }
+  }
+
+  return undefined;
 }
 
 function sourceTranscriptFromDecision(decision: PromptDecision | undefined): string | undefined {

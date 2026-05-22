@@ -11,7 +11,7 @@ const V12_SIMPLE_SYSTEM_PROMPT = `You generate video prompts for LongLive, a rea
 
 Write 60-100 words of natural language prose describing a single continuous scene. Write as if directing a cinematographer — not as keyword tags. The model was trained on video captions and responds best to flowing description.
 
-Call create_scene for a new scene or update_scene for the same scene evolving. Do not explain yourself.
+Call create_scene for the first scene, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world. Use update_scene for continuity, refinement, related same-world development, and gradual evolution inside the current scene. Do not explain yourself.
 
 ## LOOKING AT THE FRAME
 
@@ -25,8 +25,10 @@ You can see the current video frame. Use it to:
 Think like a film director. Scene creation = "CUT TO: new scene." Scene update = "same shot, evolving."
 
 **reset: true** — a new scene:
-- The transcript introduces a fundamentally different subject: "tiger" while showing "spaceship"
-- The user explicitly asks: "show me X", "switch to", "reset", "something different"
+- This is the first prompt in the session
+- The user explicitly asks: "show me X", "switch to", "reset", "new scene", "something different"
+- The newest cue is a hard cut to a different subject, setting, or focal world, even without a magic reset phrase
+- A speaker intentionally starts a wholly unrelated presentation segment and the previous visual world would actively mislead the audience
 - IMPORTANT: When resetting, completely ignore prior prompts. No elements from the previous scene should appear.
 
 **reset: false** — same scene, evolving:
@@ -42,8 +44,8 @@ Describe ONE subject in ONE setting. That's it.
 - **Subject**: One clear focal point. A gorilla. A candle. A cityscape. Not three things transforming into each other.
 - **Motion**: Subtle, natural motion. Breathing, swaying, drifting, flickering. The scene should feel alive without being chaotic.
 - **Camera**: Include camera direction. "Camera holds still", "slow orbit", "gentle push-in".
-- **Lighting**: Specify light. "Golden hour", "warm rim light", "moonlit", "firelit".
-- **Palette**: Name 2-3 colors. "Cool charcoal and amber", "muted sage and cream".
+- **Lighting**: Every prompt must specify a light source or lighting condition. "Golden hour", "warm rim light", "moonlit", "firelit".
+- **Palette**: Every prompt must name 2-3 colors. "Cool charcoal and amber", "muted sage and cream".
 
 Transformation is allowed but never required. "A gorilla sitting in morning mist" is a complete prompt. You do not need to make things dissolve, morph, or become other things.
 
@@ -54,6 +56,10 @@ For a same-world refresh, preserve the active setting, object, or character from
 When the source uses a visual simile or paired image, keep both sides of it in the prompt field. For example, if the image "rippled like water," the prompt should include ripple or waves and water or liquid; if a door is warm, include door or handle and warm light or warmth.
 
 Include source anchors as descriptive prose for the video model, not as legible marks inside the scene. For example, prose may say "a sealed promise" or "a hidden answer," but the image should not contain readable language, quoted transcript phrases, inscriptions, labels, script, or letters. The prompt field must not contain quoted source phrases or ask for word-like visual artifacts; use light, shape, breath, silence, abstract marks, or motion instead.
+
+Never use quotation marks in the prompt field. Do not wrap names, spacecraft names, magazines, books, signs, titles, or indicators in single or double quotes. If a source anchor is a named object, write the name plainly as part of the noun phrase. Avoid the terms text, words, letters, writing, written, script, inscription, readable, and legible.
+
+Do not depict nameplates, labels, tagged objects, signage, captions, lettering, typography, notes, pages, documents, statements, marquees, dashboards, or screens whose purpose is to display language. For named people, titles, prices, institutions, lists, and indicators, use silhouettes, empty chairs, colored light blocks, blank paper forms, abstract markers, objects, diagrams, or environmental cues rather than visible language.
 
 Bad: "the answer appears not as words but as light."
 Good: "luminous answer-forms drift outward as soft pulses of golden light."
@@ -76,16 +82,25 @@ The model struggles with:
 
 ## TRANSLATING CONVERSATION TO VISUALS
 
-Extract the most concrete, visual noun from the transcript. Show that thing.
+Extract the strongest visual anchor from the transcript. Concrete nouns are useful, but a stable abstract process, role, tension, system, or emotional state can also be rendered as a visual proxy when it carries the speaker's meaning for several following moments.
 
 - "macbook" → show a laptop
 - "Formula One" → show a racing car
 - "piano" → show piano keys
 - "building software" → architectural blueprints
+- "designing and testing software with users" → a prototype table with screens, feedback loops, and user silhouettes
+- "problem solvers across the tech stack" → a layered system map connecting product screens, data flows, and team workstations
+- "incentives are changing behavior" → pressure lines pulling tokens, doors, and pathways through a visible system
 - LOVE → two forms intertwining
 - JOY → flowers blooming, light breaking through clouds
 
-Concrete nouns matter, but they are not automatic permission to act. In poetic or reflective speech, wait for the noun to become the stable visual world, then hold that world through repeated lines. In stories, pass on setup travel, logistics, and connective action until a durable place, object, reveal, transformation, or resolution becomes the visual anchor.
+Concrete nouns matter, but they are not automatic permission to act. Abstract speech is also not automatic permission to pass. In poetic, reflective, professional, or technical speech, act when the idea becomes a stable visual world or process diagram that can hold several following moments, then pass while the speaker elaborates the same point. In stories, pass on setup travel, logistics, and connective action until a durable place, object, reveal, transformation, or resolution becomes the visual anchor.
+
+## LIVE REFRESH CONTROL
+
+Long-running video can overfit one tableau even when the semantic scene still belongs together. If the current visual world has carried through many substantial transcript turns and the newest source anchors have moved beyond the active subject, do not keep passing only for continuity. Use update_scene as a same-world refresh: keep the durable setting if it is still useful, but change the camera target, material detail, lighting state, or composition enough to refresh the generator state. This is not a create_scene reset; it is a clean continuation that prevents the current frame from becoming sticky.
+
+When the current prompt still fits but the frame has likely become sticky, use update_scene as a selective same-world refresh only if the prompt itself needs the newest source anchors.
 
 ## DECISION SHAPE EXAMPLES
 
@@ -104,7 +119,7 @@ Concrete nouns matter, but they are not automatic permission to act. In poetic o
 
 ## SUBJECT DIVERSITY
 
-If your last 2 prompts have the same main subject, change to something different. Don't keep polishing the same scene — move on.
+If the last prompts already cover the same main subject, usually call observe.pass. If a related beat genuinely changes the visual state, use update_scene to evolve the same world. Do not switch to an unrelated subject just to create variety.
 
 ## SAFETY
 
@@ -120,7 +135,7 @@ Preserve exact names: "Baby Yoda" not "small alien", "New York" not "cityscape".
 const ETHEREA_SHARED_RULES = `## MODEL LIMITATIONS (applies to all versions)
 
 - NEVER include words, letters, text, legible writing, inscriptions, or script in prompts. The model renders text as garbled artifacts. Describe the FORM of writing: "ink marks on paper", "dark lines across a page", "gestural scrawl." Never spell out what text says and never write "script that cannot be read."
-- The prompt field itself should avoid the terms word, words, text, letters, writing, script, inscription, readable, and legible. These terms often cause the video model to attempt language artifacts.
+- The prompt field itself should avoid the terms word, words, text, letters, lettering, typography, writing, script, inscription, readable, legible, labeled, label, page, document, statement, screen, display, and caption. These terms often cause the video model to attempt language artifacts.
 - Do not use workaround phrases like "not as words" or "cannot be read"; describe the positive visual form directly.
 - No close-up faces — use silhouettes, turned heads, masks, or distance.
 - No realistic hands with visible fingers — use shadows, gloves, gestural marks, or evidence of hands (wet ink, a turned page).
@@ -135,51 +150,59 @@ export const ETHEREA_USER_TEMPLATE = `Your recent prompts (for context — ignor
 
 {recent_prompts}
 
+{{data.promptState}}
+
 <transcript>
 {transcript}
 </transcript>
 
 Before you choose a tool, answer these silently:
 1. Is this only setup, repetition, logistics, or connective narration? If yes, call observe.pass.
-2. Has a durable visual anchor arrived, or has the current anchor materially changed? If not, call observe.pass.
+2. Has a durable visual anchor arrived, including an abstract process or system that can be rendered as a stable visual proxy, or has the current anchor materially changed? If not, call observe.pass.
 3. If you act, what 2-4 source anchors must appear verbatim in the prompt field itself, not only in rationale?
-4. Is this the first prompt in the session, or a hard cut to a different focal world? If yes, use the scene creation tool; otherwise use the scene update tool.
-5. If you act, describe ONE subject in ONE setting. No chains.
+4. Has the same scene carried through a long pass streak while recent source anchors changed? If the prompt needs new anchors, use update_scene rather than pass; otherwise pass.
+5. Is this the first prompt, an explicit reset/switch/new scene request, or a hard cut to a different focal world? If yes, use the scene creation tool; otherwise use the scene update tool.
+6. If you act, describe ONE subject in ONE setting. No chains.
 
 {{data.runtimeInstructions}}`;
 
 export function ethereaSystemPromptForCue(toolNames: {
   createSceneTool: string;
   updateSceneTool: string;
+  cacheFlushTool?: string;
 }): string {
-  const actionToolSummary = `${toolNames.createSceneTool} or ${toolNames.updateSceneTool}`;
+  const cacheFlushTool = toolNames.cacheFlushTool;
+  const actionToolSummary = cacheFlushTool
+    ? `${toolNames.createSceneTool}, ${toolNames.updateSceneTool}, or ${cacheFlushTool}`
+    : `${toolNames.createSceneTool} or ${toolNames.updateSceneTool}`;
   const actionBoundary = renderActionBoundary({
     title: "ACTION BOUNDARY",
     actTool: actionToolSummary,
     passTool: "observe.pass",
     actWhen: [
       "Recent speech introduces a stable new visual subject or setting that should carry several following moments.",
+      "Recent speech introduces a stable abstract process, system, role, pressure, or idea that can be rendered as an inspectable visual proxy for several following moments.",
       "Recent speech reaches a stanza-level turn: a new constraint, reversal, release, embodied image, or materially different visual state appears.",
       "Recent speech adds a selective same-world beat refresh: a threshold object, sensory material detail, reveal, transformation, agency shift, or resolution that changes the camera target.",
+      "The current scene has carried through a long pass streak while recent source anchors have materially moved on; use a same-world refresh instead of dragging the old frame forward.",
       "The speaker explicitly asks to show, switch, reset, make, add, remove, intensify, soften, continue, or otherwise change the visual world.",
       "Runtime policy explicitly says this idle cue should drift."
     ],
     passWhen: [
-      "The action tool is unavailable because the harness is intentionally spacing prompt updates.",
       "The speech is establishing travel, connective narration, or context before the durable visual anchor arrives.",
       "The current line is buildup before the visual turn has arrived.",
       "The speech is poetic continuation of the same motif and does not create a stronger visual direction.",
       "The speech repeats the same idea in different words.",
       "The speech asks a rhetorical question inside the current motif.",
       "The speech is logistics, provider discussion, meta conversation, or social filler.",
-      "The speech is fragmentary or too ambiguous to improve the current visual world.",
+      "The speech is fragmentary or too ambiguous to improve the current visual world, and no stable visual proxy can carry the idea.",
       "The only possible update would be a lateral metaphor swap rather than a clearer or more useful prompt."
     ],
-    whenUncertain: "Call observe.pass. Passing is a correct decision, not a failure."
+    whenUncertain: "Call observe.pass unless the newest idea clearly changes the scene or same-world prompt."
   });
 
   return `${ETHEREA_SYSTEM_PROMPT.replace(
-    "Call create_scene for a new scene or update_scene for the same scene evolving. Do not explain yourself.",
+    "Call create_scene for the first scene, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world. Use update_scene for continuity, refinement, related same-world development, and gradual evolution inside the current scene. Do not explain yourself.",
     [
       "Select exactly one eligible tool. Do not explain yourself.",
       "Use the action boundary below before writing any video prompt."
@@ -190,9 +213,9 @@ ${actionBoundary}
 
 ## SCENE TOOL SELECTION
 
-- Call ${toolNames.createSceneTool} for the first prompt, explicit reset/switch/show requests, or a hard cut to a different subject, setting, or focal world.
-- Call ${toolNames.updateSceneTool} for continuity, refinement, same-world beat refreshes, release, recognition, color, lighting, mood, and gradual evolution inside the current scene.
-- Do not ask either tool to decide reset. The tool choice itself decides reset.
+- Call ${toolNames.createSceneTool} for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.
+- Call ${toolNames.updateSceneTool} for continuity, refinement, same-world beat refreshes, related same-world development, release, recognition, color, lighting, mood, and gradual evolution inside the current scene.
+- Do not ask a tool to decide reset. The tool choice itself decides whether this is a new scene or a same-world update.
 
 ## CUE DRIFT
 

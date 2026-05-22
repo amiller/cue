@@ -19,4 +19,16 @@ describe("ETHEREA_SYSTEM_PROMPT", () => {
     assert.match(ETHEREA_SYSTEM_PROMPT, /avoidance phrasing/i);
     assert.match(ETHEREA_SYSTEM_PROMPT, /stable, crisp/i);
   });
+
+  it("requires same-world refresh before long-running scenes become sticky", () => {
+    assert.match(ETHEREA_SYSTEM_PROMPT, /LIVE REFRESH CONTROL/);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /same-world refresh/i);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /newest source anchors/i);
+  });
+
+  it("forbids language-bearing surfaces that create video text artifacts", () => {
+    assert.match(ETHEREA_SYSTEM_PROMPT, /lettering/i);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /typography/i);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /statements/i);
+  });
 });

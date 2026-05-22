@@ -4,6 +4,7 @@ import {
   HarnessResult,
   signalObservation,
   transcriptObservation,
+  type DecisionTraceEntry,
   visionDescriptionObservation
 } from "@cue/core";
 import {
@@ -39,24 +40,145 @@ test("buildSessionObservationEvents projects transcript observations and actions
     ]
   };
 
+  const trace: DecisionTraceEntry = {
+    kind: "trace",
+    call: {
+      id: "call-1",
+      tool: "video.create_scene",
+      arguments: {
+        prompt: "A blue room fills with quiet light.",
+        rationale: "The speaker asked for a durable blue room."
+      },
+      confidence: 1,
+      timestamp: 1,
+      program: "etherea-prompt-engine"
+    },
+    result: result.toolResults[0] as NonNullable<typeof result.toolResults[0]>,
+    cue: {
+      kind: "cue",
+      name: "punctuation",
+      reason: "sentence ending",
+      timestamp: 1
+    },
+    heartbeat: {
+      kind: "cue",
+      name: "punctuation",
+      reason: "sentence ending",
+      timestamp: 1
+    },
+    observationId: observation.id,
+    sourceWindow: { transcript: "Show the blue room." },
+    eligibleToolNames: ["observe.pass", "video.create_scene", "video.update_scene"]
+  };
+
   const events = buildSessionObservationEvents({
     sessionId: "demo",
     observation,
     result,
-    fullTranscript: "Show the blue room."
+    fullTranscript: "Show the blue room.",
+    decisionTrace: [trace]
   });
 
   assert.deepEqual(
     events.map((event) => event.type),
-    ["observation", "transcript", "actions", "action", "prompt"]
+    ["observation", "transcript", "decision", "actions", "action", "prompt"]
   );
   assert.equal(events[1]?.text, "Show the blue room.");
   assert.equal(events[1]?.speaker, "speaker_0");
   assert.equal(events[1]?.fullTranscript, "Show the blue room.");
-  const actionsEvent = events[2] as { actions?: Array<{ type?: string }> } | undefined;
+  const decisionEvent = events[2] as
+    | {
+        cue?: { name?: string };
+        rationale?: string;
+        sourceTranscript?: string;
+        tool?: string;
+      }
+    | undefined;
+  assert.equal(decisionEvent?.tool, "video.create_scene");
+  assert.equal(decisionEvent?.cue?.name, "punctuation");
+  assert.equal(decisionEvent?.rationale, "The speaker asked for a durable blue room.");
+  assert.equal(decisionEvent?.sourceTranscript, "Show the blue room.");
+  const actionsEvent = events[3] as { actions?: Array<{ type?: string }> } | undefined;
   assert.equal(actionsEvent?.actions?.[0]?.type, "video.update_prompt");
-  assert.equal(events[4]?.prompt, "A blue room fills with quiet light.");
-  assert.equal(events[4]?.reset, true);
+  assert.equal(events[5]?.prompt, "A blue room fills with quiet light.");
+  assert.equal(events[5]?.reset, true);
+});
+
+test("buildSessionObservationEvents projects observe.pass decisions without actions", () => {
+  const observation = transcriptObservation("That is just repetition.", {
+    speaker: "speaker_0",
+    timestamp: 2
+  });
+  const result: HarnessResult = {
+    sessionId: "demo",
+    observation,
+    cues: [],
+    heartbeats: [],
+    hooks: [],
+    events: [],
+    toolCalls: [
+      {
+        id: "pass-1",
+        tool: "observe.pass",
+        arguments: { reason: "No new idea arrived." },
+        confidence: 1,
+        timestamp: 2,
+        program: "etherea-prompt-engine"
+      }
+    ],
+    toolResults: [
+      {
+        tool: "observe.pass",
+        callId: "pass-1",
+        status: "ok",
+        actions: [],
+        data: { pass: { reason: "No new idea arrived.", confidence: 1 } }
+      }
+    ]
+  };
+  const trace: DecisionTraceEntry = {
+    kind: "trace",
+    call: result.toolCalls[0] as NonNullable<typeof result.toolCalls[0]>,
+    result: result.toolResults[0] as NonNullable<typeof result.toolResults[0]>,
+    cue: {
+      kind: "cue",
+      name: "word_count",
+      reason: "24 new words",
+      timestamp: 2
+    },
+    heartbeat: {
+      kind: "cue",
+      name: "word_count",
+      reason: "24 new words",
+      timestamp: 2
+    },
+    observationId: observation.id,
+    sourceWindow: { transcript: "That is just repetition." },
+    eligibleToolNames: ["observe.pass", "video.create_scene", "video.update_scene"]
+  };
+
+  const events = buildSessionObservationEvents({
+    sessionId: "demo",
+    observation,
+    result,
+    fullTranscript: "That is just repetition.",
+    decisionTrace: [trace]
+  });
+
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ["observation", "transcript", "decision"]
+  );
+  const decisionEvent = events[2] as
+    | {
+        rationale?: string;
+        status?: string;
+        tool?: string;
+      }
+    | undefined;
+  assert.equal(decisionEvent?.tool, "observe.pass");
+  assert.equal(decisionEvent?.rationale, "No new idea arrived.");
+  assert.equal(decisionEvent?.status, "ok");
 });
 
 test("buildSessionObservationEvents projects vision and signal observations", () => {

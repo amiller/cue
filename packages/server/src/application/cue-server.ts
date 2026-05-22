@@ -28,6 +28,7 @@ import {
   buildHookPoliciesFromConfig,
   type CuePolicy,
   CueHarness,
+  type DecisionTraceEntry,
   HarnessResult,
   JsonObject,
   LLMProvider,
@@ -894,15 +895,16 @@ export class CueServer {
       await this.recording.recordObservation(sessionId, observation, transport);
       const traceStart = harness.state.decisionHistory.trace.length;
       const result = await harness.ingest(observation);
+      const traces = harness.state.decisionHistory.trace.slice(traceStart);
       results.push(result);
       await this.recording.recordHarnessResult({
         sessionId,
         result,
         transport,
-        traces: harness.state.decisionHistory.trace.slice(traceStart)
+        traces
       });
       await this.outputRuntime.emitActions(sessionId, result, transport);
-      this.broadcastEventObservation(sessionId, harness, observation, result);
+      this.broadcastEventObservation(sessionId, harness, observation, result, traces);
     }
     return results;
   }
@@ -911,13 +913,15 @@ export class CueServer {
     sessionId: string,
     harness: CueHarness,
     observation: Observation,
-    result: HarnessResult
+    result: HarnessResult,
+    decisionTrace: DecisionTraceEntry[]
   ): void {
     for (const event of buildSessionObservationEvents({
       sessionId,
       observation,
       result,
-      fullTranscript: harness.state.transcriptText({ maxChars: 4000 })
+      fullTranscript: harness.state.transcriptText({ maxChars: 4000 }),
+      decisionTrace
     })) {
       this.broadcastSessionEvent(sessionId, event);
     }

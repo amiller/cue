@@ -36,7 +36,8 @@
         "source": "examples/etherea-prompt/prompts.ts#ethereaSystemPromptForCue",
         "toolNames": {
           "createScene": "video.create_scene",
-          "updateScene": "video.update_scene"
+          "updateScene": "video.update_scene",
+          "pass": "observe.pass"
         }
       },
       "userPrompt": {
@@ -189,7 +190,8 @@
       "name": "etherea-prompt-engine",
       "allowedTools": [
         "video.create_scene",
-        "video.update_scene"
+        "video.update_scene",
+        "observe.pass"
       ],
       "activationPolicy": {
         "mode": "coalesce",
