@@ -19,6 +19,7 @@ export * from "./application/cue-harness.js";
 export * from "./infrastructure/llm-providers/cerebras-llm-provider.js";
 export * from "./infrastructure/llm-providers/gemini-llm-provider.js";
 export * from "./infrastructure/llm-providers/openai-compatible-llm-provider.js";
+export * from "./infrastructure/llm-providers/qwen-label-sidecar-llm-provider.js";
 
 export {
   IdleCue,

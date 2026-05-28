@@ -6,6 +6,7 @@ import {
   CerebrasLLMProvider,
   GeminiLLMProvider,
   OpenAICompatibleLLMProvider,
+  QwenLabelSidecarLLMProvider,
   type ContextBlock,
   CueHarness,
   type DecisionHistory,
@@ -78,6 +79,8 @@ const RESOLVED_LLM_PROVIDER = resolveLlmProvider();
 const RESOLVED_LLM_MODEL =
   RESOLVED_LLM_PROVIDER === "gemini"
     ? process.env.GEMINI_MODEL ?? "gemini-3.5-flash"
+    : RESOLVED_LLM_PROVIDER === "qwen-label-sidecar"
+    ? process.env.QWEN_LABEL_MODEL ?? "Qwen3-0.6B label sidecar"
     : RESOLVED_LLM_PROVIDER === "openai-compatible"
     ? process.env.QWEN_LLM_MODEL ?? process.env.OPENAI_MODEL ?? "Qwen/Qwen3.6-35B-A3B-FP8"
     : manifestLlmEnvDefaultString("model", "zai-glm-4.7");
@@ -295,6 +298,15 @@ function createLlmProvider() {
     });
   }
 
+  if (RESOLVED_LLM_PROVIDER === "qwen-label-sidecar") {
+    return new QwenLabelSidecarLLMProvider({
+      endpoint: process.env.QWEN_LABEL_SIDECAR_URL,
+      buildText: qwenLabelTextForContext,
+      maxNewTokens: numberFromEnv("QWEN_LABEL_MAX_NEW_TOKENS") ?? 4,
+      timeoutMs: numberFromEnv("QWEN_LABEL_TIMEOUT_MS") ?? 1200
+    });
+  }
+
   return new CerebrasLLMProvider({
     apiKey: process.env.CEREBRAS_API_KEY,
     model: RESOLVED_LLM_MODEL,
@@ -320,6 +332,17 @@ function buildLlmUserPrompt(args: AssemblyContext): string {
   return assembly.user;
 }
 
+function qwenLabelTextForContext(args: AssemblyContext): string {
+  const latest = stringFrom(args.observation.payload.text);
+  if (latest) return latest;
+  const profile = profileFor(args.sessionId);
+  return args.state.transcriptText({
+    maxChars: Math.min(profile.transcriptFallbackMaxChars, 1200),
+    windowSeconds: Math.min(profile.transcriptWindowSeconds, 20),
+    now: args.state.lastTranscriptTimestamp ?? args.cue?.timestamp
+  });
+}
+
 function resolveVideoOutputProvider(): "longlive" | "ltx" | "fluxrt" {
   const raw = (process.env.CUE_VIDEO_OUTPUT_PROVIDER ?? "").trim().toLowerCase();
   if (raw === "ltx") return "ltx";
@@ -327,7 +350,7 @@ function resolveVideoOutputProvider(): "longlive" | "ltx" | "fluxrt" {
   return "longlive";
 }
 
-function resolveLlmProvider(): "cerebras" | "gemini" | "openai-compatible" {
+function resolveLlmProvider(): "cerebras" | "gemini" | "openai-compatible" | "qwen-label-sidecar" {
   const raw = (
     process.env.CUE_LLM_PROVIDER ??
     stringFrom(recordFrom(recordFrom(workflowManifest.providers)?.llm)?.type) ??
@@ -336,6 +359,9 @@ function resolveLlmProvider(): "cerebras" | "gemini" | "openai-compatible" {
     .trim()
     .toLowerCase();
   if (["gemini", "google", "google-gemini"].includes(raw)) return "gemini";
+  if (["qwen-label", "qwen-label-sidecar", "local-qwen-label"].includes(raw)) {
+    return "qwen-label-sidecar";
+  }
   if (["openai", "openai-compatible", "qwen", "local-qwen", "local-openai"].includes(raw)) {
     return "openai-compatible";
   }
