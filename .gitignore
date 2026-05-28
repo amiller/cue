@@ -1,4 +1,4 @@
-.pnpm-store/
+﻿.pnpm-store/
 node_modules/
 dist/
 .env
@@ -7,10 +7,16 @@ dist/
 .cue/*.log
 .cue/*.pid
 .cue/mediamtx-*.yml
+.cue/logs/
+.cue/mural-benchmark/
+.cue/tmp/
+.cue/saved-patches/
 .cue/runs/
 .cue/evals/
 .cue/autoresearch/
 .cue/
+cue-server*.log
+.cue-server*.log
 *.tsbuildinfo
 __pycache__/
 .pytest_cache/
