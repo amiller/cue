@@ -17,6 +17,7 @@ export * from "./modules/evaluation/beat-policy-evaluator.js";
 export * from "./modules/evaluation/action-quality-evaluator.js";
 export * from "./application/cue-harness.js";
 export * from "./infrastructure/llm-providers/cerebras-llm-provider.js";
+export * from "./infrastructure/llm-providers/gemini-llm-provider.js";
 
 export {
   IdleCue,
