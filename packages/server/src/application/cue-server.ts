@@ -1487,6 +1487,7 @@ function summarizeProvider(provider: unknown): JsonObject {
         : constructorName && constructorName !== "Object"
           ? constructorName
           : "custom",
+    ...(typeof record.name === "string" ? { name: record.name } : {}),
     config: sanitizeConfig(record)
   };
 }
