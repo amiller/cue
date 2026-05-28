@@ -5,6 +5,7 @@ import {
   VIDEO_SCENE_CREATE_ACTION_TYPE,
   VIDEO_SCENE_UPDATE_ACTION_TYPE,
   buildVideoOutputMetadata,
+  flux2KleinPromptProfileV1,
   isVideoPromptAction,
   longliveWanPromptProfileV1,
   ltxPromptProfileV1,
@@ -53,4 +54,7 @@ test("prompt profiles describe model-specific behavior separately from transport
   assert.equal(longliveWanPromptProfileV1.resetSemantics, "cache-reset");
   assert.equal(ltxPromptProfileV1.modelFamily, "ltx");
   assert.equal(ltxPromptProfileV1.resetSemantics, "new-job");
+  assert.equal(flux2KleinPromptProfileV1.modelFamily, "flux2-klein");
+  assert.equal(flux2KleinPromptProfileV1.supportsNegativePrompt, false);
+  assert.equal(flux2KleinPromptProfileV1.supportsImageConditioning, true);
 });

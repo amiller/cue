@@ -8,6 +8,7 @@ import {
   visionDescriptionObservation
 } from "@cue/core";
 import {
+  buildHeadlineEventFromAction,
   buildPromptEventFromAction,
   buildSessionObservationEvents
 } from "./cue-session-events.js";
@@ -225,6 +226,23 @@ test("buildPromptEventFromAction only projects prompt payload actions", () => {
       prompt: "A quiet scene.",
       reset: false,
       payload: { prompt: "A quiet scene.", reset: false }
+    }
+  );
+});
+
+test("buildHeadlineEventFromAction projects headline payload actions", () => {
+  assert.equal(buildHeadlineEventFromAction("demo", { type: "noop" }), undefined);
+  assert.deepEqual(
+    buildHeadlineEventFromAction("demo", {
+      type: "video.update_headline",
+      payload: { headline: "WHY NOW", rationale: "The talk reached a section frame." }
+    }),
+    {
+      type: "headline",
+      sessionId: "demo",
+      actionType: "video.update_headline",
+      headline: "WHY NOW",
+      payload: { headline: "WHY NOW", rationale: "The talk reached a section frame." }
     }
   );
 });

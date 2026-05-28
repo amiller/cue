@@ -40,6 +40,8 @@ export function buildSessionObservationEvents(input: SessionObservationEventInpu
       });
       const promptEvent = buildPromptEventFromAction(input.sessionId, action);
       if (promptEvent) events.push(promptEvent);
+      const headlineEvent = buildHeadlineEventFromAction(input.sessionId, action);
+      if (headlineEvent) events.push(headlineEvent);
     }
   }
 
@@ -123,6 +125,23 @@ export function buildPromptEventFromAction(
     actionType: action.type,
     prompt,
     reset: payload.reset === true,
+    payload: payload as JsonObject
+  };
+}
+
+export function buildHeadlineEventFromAction(
+  sessionId: string,
+  action: Action
+): JsonObject | undefined {
+  const payload = objectRecord(action.payload);
+  if (!payload) return undefined;
+  const headline = stringValue(payload.headline);
+  if (!headline) return undefined;
+  return {
+    type: "headline",
+    sessionId,
+    actionType: action.type,
+    headline,
     payload: payload as JsonObject
   };
 }

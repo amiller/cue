@@ -73,6 +73,26 @@ export const ltxPromptProfileV1: VideoPromptProfile = {
   ]
 };
 
+export const flux2KleinPromptProfileV1: VideoPromptProfile = {
+  id: "flux2-klein-prompt-v1",
+  version: "v1",
+  modelFamily: "flux2-klein",
+  promptStyle: "descriptive-prose",
+  promptLength: {
+    minWords: 30,
+    maxWords: 120
+  },
+  supportsContinuityUpdate: true,
+  supportsNegativePrompt: false,
+  supportsImageConditioning: true,
+  resetSemantics: "runtime-stream-reset",
+  guidance: [
+    "Write descriptive prose because FLUX.2 Klein does not upsample short prompts.",
+    "Prioritize subject, setting, lighting, camera or framing, color palette, and concrete visual state.",
+    "Use positive descriptions instead of negative prompt language."
+  ]
+};
+
 export function videoPromptActionTypes(options: { includeLegacy?: boolean } = {}): string[] {
   const includeLegacy = options.includeLegacy ?? true;
   return [

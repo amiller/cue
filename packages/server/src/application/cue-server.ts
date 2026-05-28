@@ -5,6 +5,7 @@ import { extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  buildHeadlineEventFromAction,
   buildPromptEventFromAction,
   buildSessionObservationEvents
 } from "../infrastructure/events/cue-session-events.js";
@@ -463,6 +464,10 @@ export class CueServer {
         const latestPrompt = this.latestPromptEvent(sessionId, harness);
         if (latestPrompt) {
           this.sendWebSocketJson(ws, latestPrompt);
+        }
+        const latestHeadline = this.latestHeadlineEvent(sessionId, harness);
+        if (latestHeadline) {
+          this.sendWebSocketJson(ws, latestHeadline);
         }
         await this.outputRuntime.sendAvailableOutputs(sessionId, (message) =>
           this.sendWebSocketJson(ws, message)
@@ -951,6 +956,25 @@ export class CueServer {
     );
     return recordedPromptAction
       ? buildPromptEventFromAction(sessionId, recordedPromptAction)
+      : undefined;
+  }
+
+  private latestHeadlineEvent(sessionId: string, harness: CueHarness): JsonObject | undefined {
+    const recent = harness.state.decisionHistory.recent({ maxItems: 50, includePassSpans: false });
+    for (let index = recent.length - 1; index >= 0; index -= 1) {
+      const item = recent[index];
+      if (item?.kind !== "tool_call") continue;
+      for (const action of item.result.actions) {
+        const event = buildHeadlineEventFromAction(sessionId, action);
+        if (event) return event;
+      }
+    }
+    const recordedHeadlineAction = this.recording.latestRecordedAction(
+      sessionId,
+      (action) => Boolean(buildHeadlineEventFromAction(sessionId, action))
+    );
+    return recordedHeadlineAction
+      ? buildHeadlineEventFromAction(sessionId, recordedHeadlineAction)
       : undefined;
   }
 
