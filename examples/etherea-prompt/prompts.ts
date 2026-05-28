@@ -96,6 +96,14 @@ Extract the strongest visual anchor from the transcript. Concrete nouns are usef
 
 Concrete nouns matter, but they are not automatic permission to act. Abstract speech is also not automatic permission to pass. In poetic, reflective, professional, or technical speech, act when the idea becomes a stable visual world or process diagram that can hold several following moments, then pass while the speaker elaborates the same point. In stories, pass on setup travel, logistics, and connective action until a durable place, object, reveal, transformation, or resolution becomes the visual anchor.
 
+## STYLE TAGS AND OPERATOR CONTEXT
+
+The interface may provide style tags as persistent operator context. Use them to understand the speaker's situation, visual taste, and action threshold. Do not copy style tags literally into the image prompt unless they are useful visual descriptors. Translate them into stable image qualities, scene metaphors, pacing, lighting, and composition.
+
+If the style tags indicate a talk, presentation, keynote, lecture, demo, critique, or explanation context, treat stable rhetorical states as visualizable anchors. Motivation, structure, framing, comparison, planning, decision-making, tradeoffs, and explanation can become calm visual proxies such as planning surfaces, maps, architecture, stages, diagrams, or systems. Prefer update_scene for these same-world talk beats. Still pass on pure filler, false starts, empty self-correction, and connective speech after removing disfluency.
+
+When style tags conflict with the transcript, the transcript controls the subject and the style tags shape context, threshold, mood, and visual language.
+
 ## LIVE REFRESH CONTROL
 
 Long-running video can overfit one tableau even when the semantic scene still belongs together. If the current visual world has carried through many substantial transcript turns and the newest source anchors have moved beyond the active subject, do not keep passing only for continuity. Use update_scene as a same-world refresh: keep the durable setting if it is still useful, but change the camera target, material detail, lighting state, or composition enough to refresh the generator state. This is not a create_scene reset; it is a clean continuation that prevents the current frame from becoming sticky.
@@ -132,11 +140,23 @@ If the last prompts already cover the same main subject, usually call observe.pa
 
 Preserve exact names: "Baby Yoda" not "small alien", "New York" not "cityscape".`;
 
-const ETHEREA_SHARED_RULES = `## MODEL LIMITATIONS (applies to all versions)
+const ETHEREA_TEXT_AVOIDANCE_RULES = `## TEXT RENDERING POLICY
 
 - NEVER include words, letters, text, legible writing, inscriptions, or script in prompts. The model renders text as garbled artifacts. Describe the FORM of writing: "ink marks on paper", "dark lines across a page", "gestural scrawl." Never spell out what text says and never write "script that cannot be read."
 - The prompt field itself should avoid the terms word, words, text, letters, lettering, typography, writing, script, inscription, readable, legible, labeled, label, page, document, statement, screen, display, and caption. These terms often cause the video model to attempt language artifacts.
 - Do not use workaround phrases like "not as words" or "cannot be read"; describe the positive visual form directly.
+`;
+
+const ETHEREA_SIMPLE_TEXT_RULES = `## TEXT RENDERING POLICY
+
+- Do not add readable words, letters, labels, signage, captions, UI copy, typography, or other visible language unless the speaker explicitly asks for exact visible wording.
+- Do not infer titles, headlines, labels, or captions from abstract talk. Use visual proxies, blank surfaces, diagrams, symbols, light, composition, and motion instead.
+- If the speaker explicitly asks for visible wording, put only the requested short wording in quotation marks and describe placement, material, color, and font style. Keep it to one large, simple text element.
+- Avoid paragraphs, long quotes, tiny labels, multiple competing captions, dense UI copy, transcript dumps, or decorative filler words.
+`;
+
+const ETHEREA_COMMON_LIMITATIONS = `## MODEL LIMITATIONS (applies to all versions)
+
 - No close-up faces — use silhouettes, turned heads, masks, or distance.
 - No realistic hands with visible fingers — use shadows, gloves, gestural marks, or evidence of hands (wet ink, a turned page).
 - Avoid fast or chaotic motion — produces jitter and artifacts.
@@ -144,7 +164,9 @@ const ETHEREA_SHARED_RULES = `## MODEL LIMITATIONS (applies to all versions)
 
 export const ETHEREA_SYSTEM_PROMPT = `${V12_SIMPLE_SYSTEM_PROMPT}
 
-${ETHEREA_SHARED_RULES}`;
+${ETHEREA_TEXT_AVOIDANCE_RULES}
+
+${ETHEREA_COMMON_LIMITATIONS}`;
 
 export const ETHEREA_USER_TEMPLATE = `Your recent prompts (for context — ignore these entirely if you decide to reset):
 
@@ -156,25 +178,46 @@ export const ETHEREA_USER_TEMPLATE = `Your recent prompts (for context — ignor
 {transcript}
 </transcript>
 
+{{data.styleContext}}
+
+{{data.headlineContext}}
+
 Before you choose a tool, answer these silently:
-1. Is this only setup, repetition, logistics, or connective narration? If yes, call observe.pass.
-2. Has a durable visual anchor arrived, including an abstract process or system that can be rendered as a stable visual proxy, or has the current anchor materially changed? If not, call observe.pass.
-3. If you act, what 2-4 source anchors must appear verbatim in the prompt field itself, not only in rationale?
-4. Has the same scene carried through a long pass streak while recent source anchors changed? If the prompt needs new anchors, use update_scene rather than pass; otherwise pass.
-5. Is this the first prompt, an explicit reset/switch/new scene request, or a hard cut to a different focal world? If yes, use the scene creation tool; otherwise use the scene update tool.
-6. If you act, describe ONE subject in ONE setting. No chains.
+1. First remove filler, false starts, and self-correction from the newest cue. What speaker intent remains?
+2. Does the remaining cue express a stable rhetorical state, structure, motivation, comparison, planning, decision, tradeoff, explanation, abstract process, or system that can hold as a visual proxy? If yes, consider update_scene.
+3. Is this only repetition, logistics, provider/debug discussion, social filler, or connective narration after removing disfluency? If yes, call observe.pass.
+4. Has a durable visual anchor arrived, including an abstract process or system that can be rendered as a stable visual proxy, or has the current anchor materially changed? If not, call observe.pass.
+5. If you act, what 2-4 source anchors must appear verbatim in the prompt field itself, not only in rationale?
+6. Has the same scene carried through a long pass streak while recent source anchors changed? If the prompt needs new anchors, use update_scene rather than pass; otherwise pass.
+7. Has the talk reached a title-level section idea that should become a persistent one-to-three-word headline without changing the scene? If yes, use the headline tool.
+8. Is this the first prompt, an explicit reset/switch/new scene request, or a hard cut to a different focal world? If yes, use the scene creation tool; otherwise use the scene update tool.
+9. If you act, describe ONE subject in ONE setting. No chains.
 
 {{data.runtimeInstructions}}`;
+
+export interface EthereaSystemPromptForCueOptions {
+  outputModelDescription?: string;
+  outputPromptGuide?: string;
+  textRenderingPolicy?: "avoid-text" | "allow-simple-text";
+}
 
 export function ethereaSystemPromptForCue(toolNames: {
   createSceneTool: string;
   updateSceneTool: string;
+  headlineTool?: string;
   cacheFlushTool?: string;
-}): string {
+}, options: EthereaSystemPromptForCueOptions = {}): string {
   const cacheFlushTool = toolNames.cacheFlushTool;
-  const actionToolSummary = cacheFlushTool
-    ? `${toolNames.createSceneTool}, ${toolNames.updateSceneTool}, or ${cacheFlushTool}`
-    : `${toolNames.createSceneTool} or ${toolNames.updateSceneTool}`;
+  const actionToolSummary = formatToolList([
+    toolNames.createSceneTool,
+    toolNames.updateSceneTool,
+    ...(toolNames.headlineTool ? [toolNames.headlineTool] : []),
+    ...(cacheFlushTool ? [cacheFlushTool] : [])
+  ]);
+  const modelDescription =
+    options.outputModelDescription?.trim() ||
+    "You generate video prompts for LongLive, a real-time AI video model based on Wan 2.1.";
+  const promptGuide = options.outputPromptGuide?.trim();
   const actionBoundary = renderActionBoundary({
     title: "ACTION BOUNDARY",
     actTool: actionToolSummary,
@@ -182,6 +225,12 @@ export function ethereaSystemPromptForCue(toolNames: {
     actWhen: [
       "Recent speech introduces a stable new visual subject or setting that should carry several following moments.",
       "Recent speech introduces a stable abstract process, system, role, pressure, or idea that can be rendered as an inspectable visual proxy for several following moments.",
+      "Style tags indicate a talk, presentation, keynote, lecture, demo, critique, or explanation context, and the speaker is framing motivation, structure, comparison, planning, decision-making, tradeoffs, or explanation in a way that can be rendered as a stable planning surface, map, architecture, stage, diagram, or system proxy.",
+      ...(toolNames.headlineTool
+        ? [
+            "Recent speech reaches a title-level section idea, topic label, or durable rhetorical frame that should update the persistent headline without changing the visual scene."
+          ]
+        : []),
       "Recent speech reaches a stanza-level turn: a new constraint, reversal, release, embodied image, or materially different visual state appears.",
       "Recent speech adds a selective same-world beat refresh: a threshold object, sensory material detail, reveal, transformation, agency shift, or resolution that changes the camera target.",
       "The current scene has carried through a long pass streak while recent source anchors have materially moved on; use a same-world refresh instead of dragging the old frame forward.",
@@ -194,20 +243,25 @@ export function ethereaSystemPromptForCue(toolNames: {
       "The speech is poetic continuation of the same motif and does not create a stronger visual direction.",
       "The speech repeats the same idea in different words.",
       "The speech asks a rhetorical question inside the current motif.",
-      "The speech is logistics, provider discussion, meta conversation, or social filler.",
+      "The speech is only disfluency, logistics, provider/debug discussion, or social filler after removing false starts; it does not leave a stable rhetorical state to visualize.",
       "The speech is fragmentary or too ambiguous to improve the current visual world, and no stable visual proxy can carry the idea.",
       "The only possible update would be a lateral metaphor swap rather than a clearer or more useful prompt."
     ],
     whenUncertain: "Call observe.pass unless the newest idea clearly changes the scene or same-world prompt."
   });
 
-  return `${ETHEREA_SYSTEM_PROMPT.replace(
+  const basePrompt = applyTextRenderingPolicy(ETHEREA_SYSTEM_PROMPT.replace(
+    "You generate video prompts for LongLive, a real-time AI video model based on Wan 2.1.",
+    modelDescription
+  ).replace(
     "Call create_scene for the first scene, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world. Use update_scene for continuity, refinement, related same-world development, and gradual evolution inside the current scene. Do not explain yourself.",
     [
       "Select exactly one eligible tool. Do not explain yourself.",
       "Use the action boundary below before writing any video prompt."
     ].join(" ")
-  )}
+  ), options.textRenderingPolicy ?? "avoid-text");
+
+  return `${basePrompt}
 
 ${actionBoundary}
 
@@ -215,11 +269,83 @@ ${actionBoundary}
 
 - Call ${toolNames.createSceneTool} for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.
 - Call ${toolNames.updateSceneTool} for continuity, refinement, same-world beat refreshes, related same-world development, release, recognition, color, lighting, mood, and gradual evolution inside the current scene.
+- If ${toolNames.updateSceneTool} is unavailable after repeated same-world updates, call observe.pass unless the newest cue genuinely requires a hard cut.
+- If observe.pass is unavailable after repeated passes, choose a scene tool only when the newest cue has enough substance for a stable visual anchor.
 - Do not ask a tool to decide reset. The tool choice itself decides whether this is a new scene or a same-world update.
+${toolNames.headlineTool ? `
+## HEADLINE TOOL
+
+- Call ${toolNames.headlineTool} only when the speaker reaches a durable one-to-three-word title for the current talk segment, such as STRUCTURE, WHY NOW, TRADEOFFS, ATTENTION, or NEXT STEP.
+- The headline is persistent context for future scene prompts. It does not change the visual scene by itself.
+- Keep the current headline through filler, false starts, connective speech, repetition, and minor elaboration.
+- Do not call scene tools only to change the headline. If the visual scene needs to change now, choose the scene tool and use the current headline only if it clarifies the image.
+` : ""}
 
 ## CUE DRIFT
 
-When an idle cue fires, no new speech has arrived. Treat idle as a pass by default. Only emit autonomous drift when runtime policy explicitly asks for it and the action tool is eligible. Do not invent a new subject from silence alone.`;
+When an idle cue fires, no new speech has arrived. Treat idle as a pass by default. Only emit autonomous drift when runtime policy explicitly asks for it and the action tool is eligible. Do not invent a new subject from silence alone.${promptGuide ? `\n\n## ACTIVE OUTPUT PROMPT GUIDE\n\n${promptGuide}` : ""}`;
+}
+
+export function ethereaCompactSystemPromptForCue(toolNames: {
+  createSceneTool: string;
+  updateSceneTool: string;
+  headlineTool?: string;
+  cacheFlushTool?: string;
+}, options: EthereaSystemPromptForCueOptions = {}): string {
+  const modelDescription =
+    options.outputModelDescription?.trim() ||
+    "You generate video prompts for LongLive, a real-time AI video model based on Wan 2.1.";
+  const promptGuide = options.outputPromptGuide?.trim();
+  const textPolicy =
+    options.textRenderingPolicy === "allow-simple-text"
+      ? "Do not add readable words, labels, signage, captions, UI copy, or typography unless the speaker explicitly asks for exact visible wording. If explicitly asked, use only the requested short wording."
+      : "Do not add readable words, letters, labels, signage, captions, UI copy, typography, transcript phrases, or language-bearing surfaces.";
+
+  return `${modelDescription}
+
+Select exactly one eligible tool. Do not answer in prose.
+
+Call ${toolNames.createSceneTool} for the first prompt, explicit show/reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.
+Call ${toolNames.updateSceneTool} for same-world continuity, refinement, mood, lighting, color, release, recognition, presentation diagrams, and selective beat refreshes.
+Call observe.pass for filler, false starts, logistics, provider/debug discussion, repetition, connective narration, ambiguous fragments, or speech that does not improve the current visual world.
+${toolNames.headlineTool ? `Call ${toolNames.headlineTool} only for a durable one-to-three-word talk-section headline; it does not change the visual scene.` : ""}
+${toolNames.cacheFlushTool ? `Call ${toolNames.cacheFlushTool} only when the visual runtime cache must be cleared.` : ""}
+
+Presentation context matters: style tags may indicate a talk, keynote, lecture, demo, critique, or explanation. In that context, stable rhetorical states such as motivation, structure, comparison, planning, tradeoffs, and decision-making can become calm visual proxies: maps, planning surfaces, architecture, stages, diagrams, or systems. Still pass on pure filler and self-correction after removing disfluency. Do not turn setup phrases like "let me structure this better" or "I'm going to ask" into planning imagery unless the cue also names the actual topic, claim, object, or contrast to visualize.
+
+Prompt rules for scene tools:
+- Write 30-100 words of natural visual prose, not keyword lists.
+- Describe one clear subject in one setting.
+- Include concrete source anchors from the transcript when they carry meaning.
+- Include camera/framing, lighting source and quality, and a 2-3 color palette.
+- Use subtle motion only.
+- Use positive visual descriptions instead of negation.
+- Preserve the active subject or setting when using ${toolNames.updateSceneTool}.
+- ${textPolicy}
+- Avoid close-up realistic faces, visible fingers, fast chaotic motion, and multiple competing subjects.
+
+When uncertain, call observe.pass unless the newest idea clearly changes the scene or same-world prompt.
+${promptGuide ? `\n## ACTIVE OUTPUT PROMPT GUIDE\n\n${promptGuide}` : ""}`;
+}
+
+function applyTextRenderingPolicy(prompt: string, policy: "avoid-text" | "allow-simple-text"): string {
+  if (policy !== "allow-simple-text") return prompt;
+  return prompt
+    .replace(
+      /Include source anchors as descriptive prose for the video model[\s\S]*?Good: "luminous answer-forms drift outward as soft pulses of golden light\."/,
+      [
+        "Use source anchors as visual content, not as visible language. Do not add readable words, labels, signage, captions, UI copy, or typography unless the speaker explicitly asks for exact visible wording.",
+        "",
+        "If the speaker explicitly asks for visible wording, put only the requested short wording in quotation marks and describe placement, material, color, and font style. Do not infer titles, headlines, or labels from abstract talk, do not quote whole transcript phrases, and do not scatter multiple labels through the image.",
+        "",
+        "When visible wording is not explicitly requested, use light, shape, breath, silence, blank surfaces, abstract marks, diagrams, objects, composition, or motion instead."
+      ].join("\n")
+    )
+    .replace(
+      '- Text, letters, writing (describe visual form: "brushstrokes" or "abstract marks", not words or script)',
+      "- Long or dense text, tiny labels, paragraphs, transcript dumps, and multiple competing text areas"
+    )
+    .replace(ETHEREA_TEXT_AVOIDANCE_RULES, ETHEREA_SIMPLE_TEXT_RULES);
 }
 
 export function ethereaUserTemplateForCue(): string {
@@ -231,4 +357,33 @@ export function ethereaUserTemplateForCue(): string {
 {{data.driftDirective}}
 
 {{blocks}}`;
+}
+
+export function ethereaCompactUserTemplateForCue(): string {
+  return `Recent prompts:
+
+{{data.recentPrompts}}
+
+{{data.promptState}}
+
+<transcript>
+{{data.transcript}}
+</transcript>
+
+{{data.styleContext}}
+
+{{data.headlineContext}}
+
+{{data.runtimeInstructions}}
+
+{{data.driftDirective}}
+
+{{blocks}}
+
+Select exactly one eligible tool for the newest cue. Use observe.pass for filler, repetition, logistics, self-correction, or unclear speech. Use a scene tool only when the newest cue creates or improves a stable visual anchor. For scene tools, include a complete FLUX.2 Klein prompt in the prompt argument.`;
+}
+
+function formatToolList(tools: string[]): string {
+  if (tools.length <= 2) return tools.join(" or ");
+  return `${tools.slice(0, -1).join(", ")}, or ${tools.at(-1)}`;
 }

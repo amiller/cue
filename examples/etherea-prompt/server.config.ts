@@ -4,8 +4,10 @@ import {
   type AssemblyContext,
   type ActivationPolicy,
   CerebrasLLMProvider,
+  GeminiLLMProvider,
   type ContextBlock,
   CueHarness,
+  type DecisionHistory,
   type DecisionHistoryItem,
   type JsonObject,
   MappedActionTool,
@@ -23,6 +25,7 @@ import {
   VIDEO_SCENE_CREATE_ACTION_TYPE,
   VIDEO_SCENE_UPDATE_ACTION_TYPE,
   deepgramTranscriptionProvider,
+  ethereaFluxRtOutputProvider,
   ltxVideoOutputProvider,
   moondreamVLMProvider,
   type MoondreamVisionProbe,
@@ -32,21 +35,35 @@ import {
 import {
   ETHEREA_DEFAULT_PROMPT,
   ETHEREA_PROMPT_VERSION,
+  ethereaCompactSystemPromptForCue,
+  ethereaCompactUserTemplateForCue,
   ethereaSystemPromptForCue,
   ethereaUserTemplateForCue
 } from "./prompts.js";
 
 const CREATE_SCENE_TOOL_NAME = "video.create_scene";
 const UPDATE_SCENE_TOOL_NAME = "video.update_scene";
+const UPDATE_HEADLINE_TOOL_NAME = "video.update_headline";
 const PASS_TOOL_NAME = "observe.pass";
 const CACHE_FLUSH_TOOL_NAME = "video.cache_flush";
 const LEGACY_TOOL_NAME = "video.update_realtime_prompt";
 const CACHE_FLUSH_ACTION_TYPE = "video.cache_flush";
+const UPDATE_HEADLINE_ACTION_TYPE = "video.update_headline";
 const workflowManifest = readWorkflowManifest(resolve("etherea.cue"));
 const CACHE_FLUSH_ENABLED = manifestProgramToolNames().includes(CACHE_FLUSH_TOOL_NAME);
+const HEADLINE_TOOL_ENABLED = process.env.CUE_HEADLINE_TOOL_ENABLED === "true";
+const PASS_TOOL_ENABLED = process.env.CUE_PASS_TOOL_ENABLED !== "false";
+const CONSECUTIVE_PASS_LIMIT = 3;
+const CONSECUTIVE_UPDATE_SCENE_LIMIT = 3;
 const PROMPT_TOOL_NAMES = CACHE_FLUSH_ENABLED
   ? [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME, CACHE_FLUSH_TOOL_NAME]
   : [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME];
+const ACTION_TOOL_NAMES = HEADLINE_TOOL_ENABLED
+  ? [...PROMPT_TOOL_NAMES, UPDATE_HEADLINE_TOOL_NAME]
+  : [...PROMPT_TOOL_NAMES];
+const ACTIVE_AGENT_TOOL_NAMES = PASS_TOOL_ENABLED
+  ? [...ACTION_TOOL_NAMES, PASS_TOOL_NAME]
+  : [...ACTION_TOOL_NAMES];
 const PROMPT_HISTORY_TOOL_NAMES = [
   CREATE_SCENE_TOOL_NAME,
   UPDATE_SCENE_TOOL_NAME,
@@ -54,13 +71,22 @@ const PROMPT_HISTORY_TOOL_NAMES = [
   LEGACY_TOOL_NAME
 ];
 const ACTION_TYPE = "video.update_prompt";
-const VIDEO_OUTPUT_PROVIDER = process.env.CUE_VIDEO_OUTPUT_PROVIDER === "ltx" ? "ltx" : "longlive";
+const VIDEO_OUTPUT_PROVIDER = resolveVideoOutputProvider();
+const RESOLVED_LLM_PROVIDER = resolveLlmProvider();
+const RESOLVED_LLM_MODEL =
+  RESOLVED_LLM_PROVIDER === "gemini"
+    ? process.env.GEMINI_MODEL ?? "gemini-3.5-flash"
+    : manifestLlmEnvDefaultString("model", "zai-glm-4.7");
+const USE_COMPACT_LLM_PROMPT = shouldUseCompactLlmPrompt(RESOLVED_LLM_MODEL);
 
-const systemPrompt = ethereaSystemPromptForCue({
+const systemPrompt = (USE_COMPACT_LLM_PROMPT
+  ? ethereaCompactSystemPromptForCue
+  : ethereaSystemPromptForCue)({
   createSceneTool: CREATE_SCENE_TOOL_NAME,
   updateSceneTool: UPDATE_SCENE_TOOL_NAME,
+  ...(HEADLINE_TOOL_ENABLED ? { headlineTool: UPDATE_HEADLINE_TOOL_NAME } : {}),
   ...(CACHE_FLUSH_ENABLED ? { cacheFlushTool: CACHE_FLUSH_TOOL_NAME } : {})
-});
+}, ethereaOutputPromptOptions());
 const ethereaVLMProvider = createEthereaVLMProvider();
 
 interface EthereaRuntimeProfile {
@@ -75,6 +101,7 @@ interface EthereaRuntimeProfile {
   includeRuntimeSignals: boolean;
   updatePolicy: string;
   driftDirective: string;
+  styleContext: string;
   minimumTranscriptSegmentsBeforeFirstPrompt: number;
   minimumTranscriptSegmentsBetweenPrompts: number;
   shortLineMinimumTranscriptSegmentsBetweenPrompts: number;
@@ -83,6 +110,8 @@ interface EthereaRuntimeProfile {
 
 const DEFAULT_PROFILE: EthereaRuntimeProfile = {
   temperature:
+    numberFromEnv("CUE_LLM_TEMPERATURE") ??
+    numberFromEnv("GEMINI_TEMPERATURE") ??
     numberFromEnv("CEREBRAS_TEMPERATURE") ??
     manifestProfileNumber("temperature", 0.1),
   maxCompletionTokens:
@@ -97,6 +126,7 @@ const DEFAULT_PROFILE: EthereaRuntimeProfile = {
   includeRuntimeSignals: manifestProfileBoolean("includeRuntimeSignals", true),
   updatePolicy: manifestProfileText("updatePolicy", ""),
   driftDirective: manifestProfileText("driftDirective", ""),
+  styleContext: process.env.CUE_STYLE_CONTEXT ?? manifestProfileText("styleContext", ""),
   minimumTranscriptSegmentsBeforeFirstPrompt:
     numberFromEnv("CUE_MIN_SEGMENTS_BEFORE_FIRST_PROMPT") ??
     manifestProfileNumber("minimumTranscriptSegmentsBeforeFirstPrompt", 1),
@@ -121,7 +151,7 @@ const ETHEREA_PROFILE_SCHEMA: JsonObject = {
       type: "number",
       minimum: 0,
       maximum: 2,
-      description: "Cerebras sampling temperature for this session."
+      description: "LLM sampling temperature for this session."
     },
     maxCompletionTokens: {
       type: "integer",
@@ -175,6 +205,11 @@ const ETHEREA_PROFILE_SCHEMA: JsonObject = {
       type: "string",
       description: "Instruction used only on idle/drift cues."
     },
+    styleContext: {
+      type: "string",
+      description:
+        "Persistent operator style tags or context from the Etherea interface. Used to shape visual taste, speaker context, and action threshold without being copied literally into prompts."
+    },
     minimumTranscriptSegmentsBeforeFirstPrompt: {
       type: "integer",
       minimum: 0,
@@ -204,7 +239,9 @@ const ETHEREA_PROFILE_SCHEMA: JsonObject = {
 
 const assembler = new PromptAssembler({
   system: systemPrompt,
-  userTemplate: ethereaUserTemplateForCue(),
+  userTemplate: USE_COMPACT_LLM_PROMPT
+    ? ethereaCompactUserTemplateForCue()
+    : ethereaUserTemplateForCue(),
   blockFormatter: (block) => block.content,
   blocks: [
     visionFeedbackBlock(),
@@ -213,34 +250,125 @@ const assembler = new PromptAssembler({
   maxUserChars: 6500
 });
 
-const llmProvider = new CerebrasLLMProvider({
-  apiKey: process.env.CEREBRAS_API_KEY,
-  model: manifestLlmEnvDefaultString("model", "qwen-3-235b-a22b-instruct-2507"),
-  system: systemPrompt,
-  buildUserPrompt(args) {
-    const assembly = assembler.assemble({
-      ...args,
-      data: ethereaPromptData(args)
+const llmProvider = createLlmProvider();
+
+function createLlmProvider() {
+  if (RESOLVED_LLM_PROVIDER === "gemini") {
+    return new GeminiLLMProvider({
+      apiKey: process.env.GEMINI_API_KEY,
+      model: RESOLVED_LLM_MODEL,
+      system: systemPrompt,
+      buildUserPrompt: buildLlmUserPrompt,
+      maxOutputTokens: (args) => profileFor(args.sessionId).maxCompletionTokens,
+      temperature: (args) => profileFor(args.sessionId).temperature,
+      maxRetries: numberFromEnv("GEMINI_MAX_RETRIES") ?? 3,
+      retryInitialDelayMs: numberFromEnv("GEMINI_RETRY_INITIAL_DELAY_MS") ?? 250,
+      retryMaxDelayMs: numberFromEnv("GEMINI_RETRY_MAX_DELAY_MS") ?? 4000,
+      retryJitterMs: numberFromEnv("GEMINI_RETRY_JITTER_MS") ?? 150,
+      debug: {
+        includePrompt: process.env.CUE_DEBUG_PROMPTS !== "false"
+      }
     });
-    return assembly.user;
-  },
-  maxCompletionTokens: (args) => profileFor(args.sessionId).maxCompletionTokens,
-  temperature: (args) => profileFor(args.sessionId).temperature,
-  maxRetries: numberFromEnv("CEREBRAS_MAX_RETRIES") ?? 6,
-  retryInitialDelayMs: numberFromEnv("CEREBRAS_RETRY_INITIAL_DELAY_MS") ?? 1000,
-  retryMaxDelayMs: numberFromEnv("CEREBRAS_RETRY_MAX_DELAY_MS") ?? 15000,
-  retryJitterMs: numberFromEnv("CEREBRAS_RETRY_JITTER_MS") ?? 500,
-  debug: {
-    includePrompt: process.env.CUE_DEBUG_PROMPTS !== "false"
   }
-});
+
+  return new CerebrasLLMProvider({
+    apiKey: process.env.CEREBRAS_API_KEY,
+    model: RESOLVED_LLM_MODEL,
+    system: systemPrompt,
+    buildUserPrompt: buildLlmUserPrompt,
+    maxCompletionTokens: (args) => profileFor(args.sessionId).maxCompletionTokens,
+    temperature: (args) => profileFor(args.sessionId).temperature,
+    maxRetries: numberFromEnv("CEREBRAS_MAX_RETRIES") ?? 6,
+    retryInitialDelayMs: numberFromEnv("CEREBRAS_RETRY_INITIAL_DELAY_MS") ?? 1000,
+    retryMaxDelayMs: numberFromEnv("CEREBRAS_RETRY_MAX_DELAY_MS") ?? 15000,
+    retryJitterMs: numberFromEnv("CEREBRAS_RETRY_JITTER_MS") ?? 500,
+    debug: {
+      includePrompt: process.env.CUE_DEBUG_PROMPTS !== "false"
+    }
+  });
+}
+
+function buildLlmUserPrompt(args: AssemblyContext): string {
+  const assembly = assembler.assemble({
+    ...args,
+    data: ethereaPromptData(args)
+  });
+  return assembly.user;
+}
+
+function resolveVideoOutputProvider(): "longlive" | "ltx" | "fluxrt" {
+  const raw = (process.env.CUE_VIDEO_OUTPUT_PROVIDER ?? "").trim().toLowerCase();
+  if (raw === "ltx") return "ltx";
+  if (["fluxrt", "flux", "flux2-klein", "flux-2-klein"].includes(raw)) return "fluxrt";
+  return "longlive";
+}
+
+function resolveLlmProvider(): "cerebras" | "gemini" {
+  const raw = (
+    process.env.CUE_LLM_PROVIDER ??
+    stringFrom(recordFrom(recordFrom(workflowManifest.providers)?.llm)?.type) ??
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  if (["gemini", "google", "google-gemini"].includes(raw)) return "gemini";
+  return "cerebras";
+}
+
+function shouldUseCompactLlmPrompt(model: string): boolean {
+  const override = process.env.CUE_COMPACT_SYSTEM_PROMPT?.trim().toLowerCase();
+  if (override === "true" || override === "1") return true;
+  if (override === "false" || override === "0") return false;
+  const lower = model.toLowerCase();
+  return lower.includes("glm") || lower.includes("gemini");
+}
+
+function ethereaOutputPromptOptions(): Parameters<typeof ethereaSystemPromptForCue>[1] {
+  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
+    return {
+      outputModelDescription:
+        "You generate prompts for Etherea FluxRT, a live FLUX.2 Klein image-editing stream.",
+      textRenderingPolicy: "allow-simple-text",
+      outputPromptGuide: [
+        "The active output is FluxRT using FLUX.2 Klein, not LongLive.",
+        "FLUX.2 Klein receives exactly what you write; it does not upsample short prompts, so be descriptive without padding.",
+        "Write natural prose, not keyword lists. Start with the image type or subject, then add setting, lighting, camera or framing, color palette, and the visible state that should change.",
+        "Lighting has the highest impact. Name the light source, quality, direction, and color temperature when it matters.",
+        "Use positive visual descriptions instead of negative prompts or negation. Do not add readable words, labels, signage, captions, UI copy, or typography unless the speaker explicitly asks for exact visible wording.",
+        "If the speaker explicitly asks for visible wording, use only the requested short quoted word or phrase with clear placement, material, color, and font style.",
+        "Style and mood annotations are allowed at the end, for example: Style: cinematic documentary. Mood: quiet, luminous, grounded.",
+        "FluxRT conditions on the current input stream. Use update_scene for same-world edits and preserve the active subject or setting unless a hard reset is requested."
+      ].join("\n")
+    };
+  }
+
+  if (VIDEO_OUTPUT_PROVIDER === "ltx") {
+    return {
+      outputModelDescription:
+        "You generate prompts for an LTX video runtime controlled by Cue scene actions.",
+      outputPromptGuide: [
+        "The active output is LTX, not LongLive.",
+        "Use compact scene directives and put camera, motion, style, and artifact suppression in their dedicated tool fields.",
+        "Treat create_scene as a new generation job unless the configured runtime declares continuity support."
+      ].join("\n")
+    };
+  }
+
+  return {};
+}
 
 function createScenePromptTool(): MappedActionTool {
   return realtimeVideoPromptTool({
     name: CREATE_SCENE_TOOL_NAME,
     reset: true,
     description:
-      VIDEO_OUTPUT_PROVIDER === "ltx"
+      VIDEO_OUTPUT_PROVIDER === "fluxrt"
+        ? [
+            "Create a new Etherea FluxRT image-editing scene using FLUX.2 Klein.",
+            "Use this for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.",
+            "This tool maps to a FluxRT stream prompt update with reset=true. The current input stream still provides visual context."
+          ]
+        : VIDEO_OUTPUT_PROVIDER === "ltx"
         ? [
             "Create a new LTX video generation scene.",
             "Use this for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.",
@@ -259,7 +387,14 @@ function updateScenePromptTool(): MappedActionTool {
     name: UPDATE_SCENE_TOOL_NAME,
     reset: false,
     description:
-      VIDEO_OUTPUT_PROVIDER === "ltx"
+      VIDEO_OUTPUT_PROVIDER === "fluxrt"
+        ? [
+            "Update the live Etherea FluxRT image-editing stream using FLUX.2 Klein.",
+            "Use this for continuity, refinement, release, recognition, color, lighting, mood, and same-world beat refreshes.",
+            "FluxRT conditions on the current visual stream, so preserve the active subject or setting when the transcript is evolving the same world.",
+            "It is unavailable before the first scene has been created."
+          ]
+        : VIDEO_OUTPUT_PROVIDER === "ltx"
         ? [
             "Submit a refined LTX scene request using the same visual world as context.",
             "Use this for continuity, refinement, release, recognition, color, lighting, mood, and gradual evolution inside the current visual world.",
@@ -273,6 +408,97 @@ function updateScenePromptTool(): MappedActionTool {
             "This tool always maps to reset=false. It is unavailable before the first scene has been created."
           ],
     requireExistingPrompt: true
+  });
+}
+
+function updateHeadlineTool(): MappedActionTool {
+  return new MappedActionTool({
+    name: UPDATE_HEADLINE_TOOL_NAME,
+    description: [
+      "Update the persistent talk headline without changing the current visual scene.",
+      "Use this only when recent speech reaches a title-level idea, section label, or durable rhetorical frame that should guide following scene prompts.",
+      "The headline must be one to three words. Keep it stable through filler, false starts, connective speech, repetition, and minor elaboration.",
+      "Do not use this tool for every noun, short aside, provider/debug discussion, or a scene change that already needs create_scene or update_scene."
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        headline: {
+          type: "string",
+          minLength: 1,
+          maxLength: 60,
+          description:
+            "One to three words that can serve as the current presentation headline, such as STRUCTURE, WHY NOW, TRADEOFFS, or NEXT STEP."
+        },
+        rationale: {
+          type: "string",
+          description: "Brief reason this headline should become persistent context now."
+        }
+      },
+      required: ["headline"]
+    },
+    cooldownSeconds: Number(process.env.CUE_PROMPT_COOLDOWN_SECONDS ?? 0),
+    eligibility: ethereaHeadlineEligibility,
+    mapper: (call, context) => {
+      const headline = normalizeHeadline(call.arguments.headline);
+      if (!headline) return [];
+      return [
+        {
+          type: UPDATE_HEADLINE_ACTION_TYPE,
+          payload: {
+            headline,
+            rationale: call.arguments.rationale ?? null,
+            source: "cue:headline",
+            cue: context.cue?.name ?? null,
+            promptVersion: ETHEREA_PROMPT_VERSION,
+            sourceTranscript: sourceTranscriptForContext(context)
+          }
+        }
+      ];
+    }
+  });
+}
+
+function disabledPassTool(): MappedActionTool {
+  return new MappedActionTool({
+    name: PASS_TOOL_NAME,
+    description:
+      "Temporarily disabled for this Etherea session. Use a prompt tool when speech introduces a visual anchor.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        reason: { type: "string" }
+      }
+    },
+    eligibility: () => ({
+      eligible: false,
+      reason: "observe.pass is disabled by CUE_PASS_TOOL_ENABLED=false"
+    }),
+    mapper: () => []
+  });
+}
+
+function limitedPassTool(): MappedActionTool {
+  return new MappedActionTool({
+    name: PASS_TOOL_NAME,
+    description:
+      "Choose this when no external action should be taken for this cue. It is unavailable after three consecutive pass decisions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        reason: { type: "string" }
+      }
+    },
+    eligibility: (context) =>
+      consecutivePassDecisions(context) >= CONSECUTIVE_PASS_LIMIT
+        ? {
+            eligible: false,
+            reason:
+              "observe.pass has already been used three times in a row; choose a scene action before another pass"
+          }
+        : { eligible: true },
+    mapper: () => []
   });
 }
 
@@ -349,9 +575,12 @@ function realtimeVideoPromptTool(options: {
           "Do not use this merely because recent speech contains a visual noun, poetic metaphor, repetition, or small refinement.",
           "If several substantial transcript turns have passed and the active scene no longer covers the newest anchors, use the continuity update tool as a same-world refresh instead of continuing to pass.",
           "Do not use this for idle drift unless the runtime profile explicitly enables idle drift.",
+          "Presentation framing is not automatically ambient conversation. If style context indicates a talk, keynote, lecture, demo, critique, or explanation and the cleaned cue expresses motivation, structure, comparison, planning, decision-making, tradeoffs, or explanation that can hold visually, use update_scene with a calm visual proxy.",
           "Do not use this for ambient conversation, logistics, provider discussion, unclear speech, or line-by-line continuation of the same motif.",
       VIDEO_OUTPUT_PROVIDER === "ltx"
         ? "The prompt must be a compact 25-60 word directive for one subject in one setting; put camera, motion, style, and artifact suppression in their dedicated fields."
+        : VIDEO_OUTPUT_PROVIDER === "fluxrt"
+        ? "The prompt must be descriptive FLUX.2 Klein prose, usually 30-120 words, with clear subject, setting, lighting, camera or framing, palette, and concrete visual state. Do not use negative prompt syntax."
         : "The prompt must be 60-100 words of natural prose describing one continuous video scene, not keyword tags."
     ].join(" "),
     inputSchema: {
@@ -369,6 +598,17 @@ function realtimeVideoPromptTool(options: {
           reason: "create a scene before using continuity updates"
         };
       }
+      if (
+        options.name === UPDATE_SCENE_TOOL_NAME &&
+        consecutiveSuccessfulToolCalls(context, UPDATE_SCENE_TOOL_NAME) >=
+          CONSECUTIVE_UPDATE_SCENE_LIMIT
+      ) {
+        return {
+          eligible: false,
+          reason:
+            "video.update_scene has already been used three times in a row; pass or create a new scene before another update"
+        };
+      }
       return eligibility;
     },
     mapper: (call, context) => {
@@ -378,7 +618,7 @@ function realtimeVideoPromptTool(options: {
         {
           type: videoPromptActionType(options.reset),
           payload: {
-            prompt: sanitizeVideoPrompt(call.arguments.prompt),
+            prompt: sanitizePromptForActiveOutput(call.arguments.prompt),
             ...optionalVideoPromptField(call.arguments, "camera"),
             ...optionalVideoPromptField(call.arguments, "motion"),
             ...optionalVideoPromptField(call.arguments, "style"),
@@ -486,7 +726,7 @@ export default {
         {
           name: stringFrom(program.name) ?? "etherea-prompt-engine",
           llmProvider,
-          allowedTools: manifestAllowedTools(program, [...PROMPT_TOOL_NAMES]),
+          allowedTools: manifestAllowedTools(program, [...ACTION_TOOL_NAMES]),
           activationPolicy: manifestActivationPolicy(program),
           triggers: [Triggers.onCue(...triggerNames)]
         }
@@ -494,7 +734,9 @@ export default {
       tools: [
         createScenePromptTool(),
         updateScenePromptTool(),
-        ...(CACHE_FLUSH_ENABLED ? [cacheFlushPromptTool()] : [])
+        ...(HEADLINE_TOOL_ENABLED ? [updateHeadlineTool()] : []),
+        ...(CACHE_FLUSH_ENABLED ? [cacheFlushPromptTool()] : []),
+        PASS_TOOL_ENABLED ? limitedPassTool() : disabledPassTool()
       ]
     });
   },
@@ -502,10 +744,13 @@ export default {
     console.log(`[${context.sessionId}] ${JSON.stringify(action)}`);
     await forwardPromptActionToEaselAgent(action, context.sessionId);
   },
-  runtimeState({ sessionId }) {
+  runtimeState({ sessionId, harness }) {
     return {
       profile: profileJson(profileFor(sessionId)),
       profileSchema: ETHEREA_PROFILE_SCHEMA,
+      currentHeadline: HEADLINE_TOOL_ENABLED
+        ? latestHeadlinePayload(harness.state.decisionHistory) ?? null
+        : null,
       runtimePatchExample: {
         profile: {
           transcriptWindowSeconds: 55,
@@ -514,6 +759,8 @@ export default {
           temperature: 0.65,
           updatePolicy:
             "Act only on stable semantic turns, then pass through repeated development of the same motif.",
+          styleContext:
+            "live talk, keynote, illustrate rhetorical structure, motivation, planning, calm diagrams",
           minimumTranscriptSegmentsBeforeFirstPrompt: 7,
           minimumTranscriptSegmentsBetweenPrompts: 0,
           shortLineMinimumTranscriptSegmentsBetweenPrompts: 0,
@@ -526,6 +773,9 @@ export default {
     if ("profile" in body) {
       patchProfile(sessionId, body.profile);
     }
+    if ("styleContext" in body) {
+      patchProfile(sessionId, { styleContext: body.styleContext });
+    }
     if ("etherea" in body && isRecord(body.etherea) && "profile" in body.etherea) {
       patchProfile(sessionId, body.etherea.profile);
     }
@@ -533,14 +783,20 @@ export default {
   agentManifest() {
     return {
       ethereaPromptEngine: {
-        tools: [...PROMPT_TOOL_NAMES, PASS_TOOL_NAME],
-        action: ACTION_TYPE,
+        tools: ACTIVE_AGENT_TOOL_NAMES,
+        action: videoPromptActionType(false),
         defaultPrompt: ETHEREA_DEFAULT_PROMPT,
         profileSchema: ETHEREA_PROFILE_SCHEMA,
         tuningGuidance: [
           "Lower transcriptWindowSeconds and transcriptMaxSegments when prompts feel stale or over-contextual.",
           "Raise priorPromptCount when drift needs more continuity; lower it when the model repeats itself.",
           "Edit updatePolicy when the model is too eager or too passive.",
+          "Use styleContext for persistent style tags, presentation context, and action-threshold bias from the Etherea interface.",
+          ...(HEADLINE_TOOL_ENABLED
+            ? [
+                "Use video.update_headline for intentional one-to-three-word presentation headlines; scene tools will receive the current headline as context without changing it themselves."
+              ]
+            : []),
           "Use decision traces with metadata.llmRequest to compare the exact prompt, tools, and model parameters used for each decision."
         ]
       }
@@ -549,7 +805,20 @@ export default {
 } satisfies CueServerConfig;
 
 function createVideoOutputProvider(): CueOutputProvider {
-  if (process.env.CUE_VIDEO_OUTPUT_PROVIDER === "ltx") {
+  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
+    return ethereaFluxRtOutputProvider({
+      outputId: process.env.CUE_FLUXRT_OUTPUT_ID ?? "etherea_video",
+      label: process.env.CUE_FLUXRT_OUTPUT_LABEL ?? manifestOutputLabel("etherea_video", "Etherea FluxRT"),
+      ethereaUrl: process.env.CUE_ETHEREA_URL ?? process.env.ETHEREA_URL,
+      fanoutEndpointUrl: process.env.CUE_ETHEREA_FLUXRT_FANOUT_URL,
+      sourceUrl: process.env.CUE_FLUXRT_SOURCE_URL,
+      model: process.env.CUE_FLUXRT_MODEL ?? "flux2-klein-4b",
+      modelVersion: process.env.CUE_FLUXRT_MODEL_VERSION,
+      dryRun: process.env.CUE_FLUXRT_DRY_RUN === "true"
+    });
+  }
+
+  if (VIDEO_OUTPUT_PROVIDER === "ltx") {
     return ltxVideoOutputProvider({
       outputId: process.env.CUE_LTX_OUTPUT_ID ?? "etherea_video",
       label: process.env.CUE_LTX_OUTPUT_LABEL ?? manifestOutputLabel("etherea_video", "Etherea Video"),
@@ -585,7 +854,7 @@ function createVideoOutputProvider(): CueOutputProvider {
 }
 
 function videoPromptActionType(reset: boolean): string {
-  if (VIDEO_OUTPUT_PROVIDER === "ltx") {
+  if (VIDEO_OUTPUT_PROVIDER === "ltx" || VIDEO_OUTPUT_PROVIDER === "fluxrt") {
     return reset ? VIDEO_SCENE_CREATE_ACTION_TYPE : VIDEO_SCENE_UPDATE_ACTION_TYPE;
   }
   return ACTION_TYPE;
@@ -635,6 +904,17 @@ function videoPromptToolProperties(): Record<string, JsonObject> {
     };
   }
 
+  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
+    return {
+      prompt: {
+        type: "string",
+        description:
+          "Descriptive FLUX.2 Klein prose prompt, usually 30-120 words. Write exactly what the live FluxRT image-editing stream should show: one subject in one setting, with concrete visual details, lighting, camera or framing, color palette, and visible state. Do not add readable words, labels, signage, captions, UI copy, or typography unless the speaker explicitly asks for exact visible wording. If explicitly asked, use only the requested short quoted wording and describe placement, material, color, and font style. Use positive visual descriptions instead of negative prompts or negation. Add Style: ... Mood: ... at the end when useful."
+      },
+      ...shared
+    };
+  }
+
   return {
       prompt: {
         type: "string",
@@ -651,6 +931,14 @@ function optionalVideoPromptField(
 ): Record<string, string> {
   const value = values[key];
   return typeof value === "string" && value.trim() ? { [key]: value } : {};
+}
+
+function sanitizePromptForActiveOutput(value: unknown): string {
+  const raw = typeof value === "string" ? value : "";
+  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
+    return raw.replace(/\s+/g, " ").trim();
+  }
+  return sanitizeVideoPrompt(raw);
 }
 
 function sanitizeVideoPrompt(value: unknown): string {
@@ -739,7 +1027,37 @@ function manifestOutputs(): CueOutputDefinition[] {
       url: stringFrom(item.url),
       metadata: recordFrom(item.metadata) as JsonObject | undefined
     }))
+    .map((output) => activeVideoOutputManifest(output))
     .filter((output) => Boolean(output.id));
+}
+
+function activeVideoOutputManifest(output: CueOutputDefinition): CueOutputDefinition {
+  if (output.id !== "etherea_video") return output;
+  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
+    return {
+      ...output,
+      label: process.env.CUE_FLUXRT_OUTPUT_LABEL ?? "Etherea FluxRT",
+      provider: "etherea.fluxrt",
+      transport: "whep",
+      metadata: {
+        ...(output.metadata ?? {}),
+        model: process.env.CUE_FLUXRT_MODEL ?? "flux2-klein-4b",
+        promptProfile: "flux2-klein-prompt-v1"
+      }
+    };
+  }
+  if (VIDEO_OUTPUT_PROVIDER === "ltx") {
+    return {
+      ...output,
+      label: process.env.CUE_LTX_OUTPUT_LABEL ?? "Etherea Video",
+      provider: "ltx.video",
+      metadata: {
+        ...(output.metadata ?? {}),
+        model: process.env.CUE_LTX_MODEL ?? "ltx-2"
+      }
+    };
+  }
+  return output;
 }
 
 function manifestOutputLabel(outputId: string, fallback: string): string {
@@ -787,7 +1105,7 @@ function manifestAllowedTools(
   const names = stringArray(program.allowedTools);
   const normalized = names.flatMap((name) =>
     name === LEGACY_TOOL_NAME ? [...PROMPT_TOOL_NAMES] : [name]
-  );
+  ).filter((name) => HEADLINE_TOOL_ENABLED || name !== UPDATE_HEADLINE_TOOL_NAME);
   return normalized.length > 0 ? [...new Set(normalized)] : fallback;
 }
 
@@ -927,6 +1245,11 @@ function ethereaMoondreamVisionProbes(): MoondreamVisionProbe[] | undefined {
 
 type PromptDecision = Extract<DecisionHistoryItem, { kind: "tool_call" }>;
 type PromptSourceContext = Pick<AssemblyContext, "sessionId" | "state" | "cue" | "observation">;
+type HeadlinePayload = {
+  headline: string;
+  rationale: string | null;
+  sourceTranscript: string | null;
+};
 
 function profileFor(sessionId: string | undefined): EthereaRuntimeProfile {
   const key = sessionId ?? "default";
@@ -950,6 +1273,7 @@ function profileJson(profile: EthereaRuntimeProfile): JsonObject {
     includeRuntimeSignals: profile.includeRuntimeSignals,
     updatePolicy: profile.updatePolicy,
     driftDirective: profile.driftDirective,
+    styleContext: profile.styleContext,
     minimumTranscriptSegmentsBeforeFirstPrompt:
       profile.minimumTranscriptSegmentsBeforeFirstPrompt,
     minimumTranscriptSegmentsBetweenPrompts: profile.minimumTranscriptSegmentsBetweenPrompts,
@@ -974,6 +1298,7 @@ function patchProfile(sessionId: string, rawPatch: unknown): EthereaRuntimeProfi
   setBoolean(next, patch, "includeRuntimeSignals");
   setString(next, patch, "updatePolicy", 2000);
   setString(next, patch, "driftDirective", 2000);
+  setString(next, patch, "styleContext", 2000);
   setInteger(next, patch, "minimumTranscriptSegmentsBeforeFirstPrompt", 0, 100);
   setInteger(next, patch, "minimumTranscriptSegmentsBetweenPrompts", 0, 100);
   setInteger(next, patch, "shortLineMinimumTranscriptSegmentsBetweenPrompts", 0, 100);
@@ -1087,12 +1412,41 @@ function ethereaPromptData(context: AssemblyContext): Record<string, unknown> {
   const transcript = sourceTranscriptForContext(context);
   return {
     mode,
-    recentPrompts: renderRecentPrompts(context, profile),
+    recentPrompts: USE_COMPACT_LLM_PROMPT
+      ? renderCompactRecentPrompts(context)
+      : renderRecentPrompts(context, profile),
     promptState: renderPromptState(context),
     transcript,
+    styleContext: renderStyleContext(profile.styleContext),
+    headlineContext: renderHeadlineContext(context),
     driftDirective: mode === "drift" ? profile.driftDirective : "",
-    runtimeInstructions: profile.updatePolicy ? `[RUNTIME POLICY]\n${profile.updatePolicy}` : ""
+    runtimeInstructions: USE_COMPACT_LLM_PROMPT
+      ? renderCompactRuntimePolicy(profile)
+      : profile.updatePolicy
+        ? `[RUNTIME POLICY]\n${profile.updatePolicy}`
+        : ""
   };
+}
+
+function renderStyleContext(styleContext: string): string {
+  const value = styleContext.trim();
+  if (!value) return "";
+  return [
+    "[STYLE TAGS / OPERATOR CONTEXT]",
+    value,
+    "Use this as persistent context for visual taste, speaker situation, and action threshold. Do not copy tags literally unless they are useful visual descriptors; translate them into stable scene qualities, pacing, lighting, composition, and visual proxies."
+  ].join("\n");
+}
+
+function renderHeadlineContext(context: PromptSourceContext | ToolContext): string {
+  if (!HEADLINE_TOOL_ENABLED) return "";
+  const latest = latestHeadlinePayload(context.state.decisionHistory);
+  if (!latest) return "";
+  return [
+    "[CURRENT HEADLINE]",
+    `"${latest.headline}"`,
+    `This headline is persistent context set by ${UPDATE_HEADLINE_TOOL_NAME}. Do not change it unless that tool is called again. Treat it as context only; do not render it as visible wording unless the speaker explicitly asks for exact visible wording.`
+  ].join("\n");
 }
 
 function visionFeedbackBlock(): ContextBlock {
@@ -1155,6 +1509,42 @@ function ethereaPromptEligibility(context: ToolContext): ToolEligibility {
   }
 
   return { eligible: true };
+}
+
+function ethereaHeadlineEligibility(context: ToolContext): ToolEligibility {
+  return ethereaPromptEligibility(context);
+}
+
+function consecutiveSuccessfulToolCalls(context: ToolContext, toolName: string): number {
+  let count = 0;
+  const recent = context.state.decisionHistory.recent({
+    includePassSpans: true,
+    maxItems: 12
+  });
+  for (let index = recent.length - 1; index >= 0; index -= 1) {
+    const item = recent[index];
+    if (item?.kind !== "tool_call") break;
+    if (item.call.tool !== toolName || item.result.status !== "ok") break;
+    count += 1;
+  }
+  return count;
+}
+
+function consecutivePassDecisions(context: ToolContext): number {
+  let count = 0;
+  const recent = context.state.decisionHistory.recent({
+    includePassSpans: true,
+    maxItems: 12
+  });
+  for (let index = recent.length - 1; index >= 0; index -= 1) {
+    const item = recent[index];
+    if (item?.kind === "pass_span") {
+      count += item.count;
+      continue;
+    }
+    break;
+  }
+  return count;
 }
 
 function transcriptSegmentsSincePrompt(
@@ -1230,6 +1620,34 @@ function renderRecentPrompts(
     .join("\n");
 }
 
+function renderCompactRecentPrompts(context: PromptSourceContext | ToolContext): string {
+  const latest = latestPromptDecision(context);
+  const prompt = latestPromptPayload(context)?.prompt;
+  if (!latest || typeof prompt !== "string" || !prompt.trim()) {
+    return "[CURRENT SCENE]\nNo scene prompt has been created yet.";
+  }
+  return [
+    "[CURRENT SCENE PROMPT]",
+    truncateForCompactPrompt(prompt.trim(), 420)
+  ].join("\n");
+}
+
+function renderCompactRuntimePolicy(profile: EthereaRuntimeProfile): string {
+  if (!profile.updatePolicy.trim()) return "";
+  return [
+    "[RUNTIME POLICY]",
+    "Act on explicit show/reset/switch requests and on stable visual anchors.",
+    "Pass on filler, repetition, logistics, provider/debug discussion, unclear fragments, and connective speech.",
+    "After acting, pass until the transcript adds a meaningfully new beat.",
+    "For same-world changes, prefer update_scene; for first prompt or hard cuts, use create_scene."
+  ].join("\n");
+}
+
+function truncateForCompactPrompt(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
+}
+
 function renderPromptState(context: PromptSourceContext | ToolContext): string {
   const latest = latestPromptDecision(context);
   const latestPayload = latestPromptPayload(context);
@@ -1262,6 +1680,45 @@ function latestPromptDecision(context: PromptSourceContext | ToolContext): Promp
   });
   const decision = decisions.at(-1);
   return isPromptDecision(decision) ? decision : undefined;
+}
+
+function latestHeadlinePayload(decisionHistory: DecisionHistory): HeadlinePayload | undefined {
+  const decisions = decisionHistory.recent({
+    tools: [UPDATE_HEADLINE_TOOL_NAME],
+    includePassSpans: false,
+    maxItems: 12
+  });
+
+  for (let index = decisions.length - 1; index >= 0; index -= 1) {
+    const decision = decisions[index];
+    if (!isHeadlineDecision(decision)) continue;
+
+    for (let actionIndex = decision.result.actions.length - 1; actionIndex >= 0; actionIndex -= 1) {
+      const payload = decision.result.actions[actionIndex]?.payload;
+      if (!isRecord(payload)) continue;
+      const headline = normalizeHeadline(payload.headline);
+      if (!headline) continue;
+      const rationale = stringFrom(payload.rationale);
+      const sourceTranscript = stringFrom(payload.sourceTranscript);
+      return {
+        headline,
+        rationale: rationale ?? null,
+        sourceTranscript: sourceTranscript ?? null
+      };
+    }
+
+    const headline = normalizeHeadline(decision.call.arguments.headline);
+    if (headline) {
+      const rationale = stringFrom(decision.call.arguments.rationale);
+      return {
+        headline,
+        rationale: rationale ?? null,
+        sourceTranscript: decision.sourceWindow?.transcript?.trim() || null
+      };
+    }
+  }
+
+  return undefined;
 }
 
 function latestPromptPayload(
@@ -1325,6 +1782,14 @@ function isPromptDecision(item: DecisionHistoryItem | undefined): item is Prompt
   );
 }
 
+function isHeadlineDecision(item: DecisionHistoryItem | undefined): item is PromptDecision {
+  return (
+    item?.kind === "tool_call" &&
+    item.call.tool === UPDATE_HEADLINE_TOOL_NAME &&
+    item.result.status === "ok"
+  );
+}
+
 function promptAge(timestamp: number, now: number, current: boolean): string {
   const age = Math.max(0, Math.round(now - timestamp));
   if (current && age <= 1) return "current";
@@ -1336,4 +1801,17 @@ function normalizeSuggestions(value: unknown): string[] {
   return value
     .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
     .slice(0, 3);
+}
+
+function normalizeHeadline(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const words = value
+    .replace(/["'`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .map((word) => word.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ""))
+    .filter(Boolean)
+    .slice(0, 3);
+  return words.join(" ").toUpperCase();
 }

@@ -2,7 +2,7 @@
   "schemaVersion": "cue.workflow.v1",
   "id": "etherea",
   "label": "Etherea",
-  "description": "Etherea is a realtime AI video workflow. Cue listens to speech, chat, vision feedback, and runtime signals, decides when a meaningful beat has arrived, and updates a Scope/LongLive Wan 2.1 video prompt or explicitly passes.",
+  "description": "Etherea is a realtime AI video workflow. Cue listens to speech, chat, vision feedback, and runtime signals, decides when a meaningful beat has arrived, and updates the active realtime visual provider such as Scope/LongLive Wan 2.1 or Etherea FluxRT with FLUX.2 Klein, or explicitly passes.",
   "source": {
     "serverConfig": "examples/etherea-prompt/server.config.ts",
     "promptModule": "examples/etherea-prompt/prompts.ts",
@@ -29,7 +29,7 @@
       "type": "cerebras",
       "model": {
         "env": "CEREBRAS_MODEL",
-        "default": "qwen-3-235b-a22b-instruct-2507"
+        "default": "zai-glm-4.7"
       },
       "apiKeyEnv": "CEREBRAS_API_KEY",
       "systemPrompt": {
@@ -114,7 +114,25 @@
           "height": 480
         },
         "handledActions": [
-          "video.update_prompt"
+          "video.update_prompt",
+          "video.scene.create",
+          "video.scene.update"
+        ]
+      },
+      {
+        "id": "etherea.fluxrt",
+        "type": "ethereaFluxRtOutputProvider",
+        "outputId": "etherea_video",
+        "ethereaUrlEnv": "CUE_ETHEREA_URL",
+        "fanoutEndpoint": "/api/cue/runtime-prompt-fanout",
+        "model": {
+          "env": "CUE_FLUXRT_MODEL",
+          "default": "flux2-klein-4b"
+        },
+        "promptProfile": "flux2-klein-prompt-v1",
+        "handledActions": [
+          "video.scene.create",
+          "video.scene.update"
         ]
       }
     ]
@@ -384,6 +402,7 @@
         "Call observe.pass unless runtime configuration explicitly enables autonomous drift.",
         "Do not treat the idle observation itself as new visual content."
       ],
+      "styleContext": "",
       "minimumTranscriptSegmentsBeforeFirstPrompt": 1,
       "minimumTranscriptSegmentsBetweenPrompts": 0,
       "shortLineMinimumTranscriptSegmentsBetweenPrompts": 0,

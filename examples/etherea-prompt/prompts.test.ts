@@ -1,7 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { ETHEREA_SYSTEM_PROMPT } from "./prompts.js";
+import {
+  ETHEREA_SYSTEM_PROMPT,
+  ethereaCompactSystemPromptForCue,
+  ethereaCompactUserTemplateForCue,
+  ethereaSystemPromptForCue,
+  ethereaUserTemplateForCue
+} from "./prompts.js";
 
 describe("ETHEREA_SYSTEM_PROMPT", () => {
   it("requires same-world updates to preserve the active source setting", () => {
@@ -30,5 +36,133 @@ describe("ETHEREA_SYSTEM_PROMPT", () => {
     assert.match(ETHEREA_SYSTEM_PROMPT, /lettering/i);
     assert.match(ETHEREA_SYSTEM_PROMPT, /typography/i);
     assert.match(ETHEREA_SYSTEM_PROMPT, /statements/i);
+  });
+
+  it("treats style tags as operator context instead of literal prompt tags", () => {
+    assert.match(ETHEREA_SYSTEM_PROMPT, /STYLE TAGS AND OPERATOR CONTEXT/);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /persistent operator context/i);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /Do not copy style tags literally/i);
+  });
+
+  it("uses talk style context to visualize stable rhetorical states", () => {
+    assert.match(ETHEREA_SYSTEM_PROMPT, /talk, presentation, keynote, lecture, demo/i);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /Motivation, structure, framing, comparison/i);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /pure filler, false starts, empty self-correction/i);
+  });
+
+  it("can append an active model-specific prompt guide", () => {
+    const prompt = ethereaSystemPromptForCue(
+      {
+        createSceneTool: "video.create_scene",
+        updateSceneTool: "video.update_scene"
+      },
+      {
+        outputModelDescription:
+          "You generate prompts for Etherea FluxRT, a live FLUX.2 Klein image-editing stream.",
+        outputPromptGuide:
+          "Write descriptive prose because FLUX.2 Klein receives exactly what you write."
+      }
+    );
+
+    assert.match(prompt, /Etherea FluxRT/);
+    assert.match(prompt, /ACTIVE OUTPUT PROMPT GUIDE/);
+    assert.match(prompt, /FLUX\.2 Klein receives exactly what you write/);
+  });
+
+  it("has a compact prompt variant for tool-sensitive models", () => {
+    const prompt = ethereaCompactSystemPromptForCue(
+      {
+        createSceneTool: "video.create_scene",
+        updateSceneTool: "video.update_scene"
+      },
+      {
+        outputModelDescription:
+          "You generate prompts for Etherea FluxRT, a live FLUX.2 Klein image-editing stream.",
+        outputPromptGuide:
+          "Write descriptive prose because FLUX.2 Klein receives exactly what you write.",
+        textRenderingPolicy: "allow-simple-text"
+      }
+    );
+
+    assert.match(prompt, /Select exactly one eligible tool/);
+    assert.match(prompt, /video\.create_scene/);
+    assert.match(prompt, /video\.update_scene/);
+    assert.match(prompt, /observe\.pass/);
+    assert.match(prompt, /Presentation context matters/);
+    assert.match(prompt, /FLUX\.2 Klein receives exactly what you write/);
+    assert.ok(prompt.length < 5000);
+  });
+
+  it("allows visible text in Flux-style prompt profiles only when explicitly requested", () => {
+    const prompt = ethereaSystemPromptForCue(
+      {
+        createSceneTool: "video.create_scene",
+        updateSceneTool: "video.update_scene"
+      },
+      {
+        outputModelDescription:
+          "You generate prompts for Etherea FluxRT, a live FLUX.2 Klein image-editing stream.",
+        textRenderingPolicy: "allow-simple-text"
+      }
+    );
+
+    assert.match(prompt, /unless the speaker explicitly asks for exact visible wording/);
+    assert.match(prompt, /Do not infer titles, headlines, labels, or captions from abstract talk/);
+    assert.match(prompt, /put only the requested short wording in quotation marks/);
+    assert.doesNotMatch(prompt, /can render short, simple visible text well/);
+    assert.doesNotMatch(prompt, /one short word would clarify/);
+    assert.doesNotMatch(prompt, /labeled "STRUCTURE"/);
+    assert.doesNotMatch(prompt, /NEVER include words/);
+    assert.doesNotMatch(prompt, /Never use quotation marks/);
+  });
+
+  it("describes the optional headline tool as persistent context, not a scene change", () => {
+    const prompt = ethereaSystemPromptForCue({
+      createSceneTool: "video.create_scene",
+      updateSceneTool: "video.update_scene",
+      headlineTool: "video.update_headline"
+    });
+
+    assert.match(prompt, /video\.update_headline/);
+    assert.match(prompt, /HEADLINE TOOL/);
+    assert.match(prompt, /one-to-three-word title/i);
+    assert.match(prompt, /persistent context/i);
+    assert.match(prompt, /does not change the visual scene by itself/i);
+  });
+
+  it("tells the model to pass when update_scene is unavailable after repeated updates", () => {
+    const prompt = ethereaSystemPromptForCue({
+      createSceneTool: "video.create_scene",
+      updateSceneTool: "video.update_scene"
+    });
+
+    assert.match(prompt, /update_scene is unavailable after repeated same-world updates/i);
+    assert.match(prompt, /observe\.pass unless the newest cue genuinely requires a hard cut/i);
+  });
+
+  it("tells the model what to do when pass is unavailable after repeated passes", () => {
+    const prompt = ethereaSystemPromptForCue({
+      createSceneTool: "video.create_scene",
+      updateSceneTool: "video.update_scene"
+    });
+
+    assert.match(prompt, /observe\.pass is unavailable after repeated passes/i);
+    assert.match(prompt, /stable visual anchor/i);
+  });
+
+  it("includes current headline context in the user prompt template", () => {
+    const template = ethereaUserTemplateForCue();
+
+    assert.match(template, /\{\{data\.headlineContext\}\}/);
+    assert.match(template, /title-level section idea/i);
+  });
+
+  it("keeps the compact user template direct for GLM tool selection", () => {
+    const template = ethereaCompactUserTemplateForCue();
+
+    assert.match(template, /\{\{data\.transcript\}\}/);
+    assert.match(template, /\{\{data\.runtimeInstructions\}\}/);
+    assert.match(template, /Select exactly one eligible tool/);
+    assert.doesNotMatch(template, /answer these silently/i);
   });
 });
