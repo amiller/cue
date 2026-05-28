@@ -5,6 +5,7 @@ import {
   type ActivationPolicy,
   CerebrasLLMProvider,
   GeminiLLMProvider,
+  OpenAICompatibleLLMProvider,
   type ContextBlock,
   CueHarness,
   type DecisionHistory,
@@ -29,6 +30,7 @@ import {
   ltxVideoOutputProvider,
   moondreamVLMProvider,
   type MoondreamVisionProbe,
+  qwenAsrTranscriptionProvider,
   scopeLongLiveOutputProvider,
   type CueServerConfig
 } from "@cue/server";
@@ -76,6 +78,8 @@ const RESOLVED_LLM_PROVIDER = resolveLlmProvider();
 const RESOLVED_LLM_MODEL =
   RESOLVED_LLM_PROVIDER === "gemini"
     ? process.env.GEMINI_MODEL ?? "gemini-3.5-flash"
+    : RESOLVED_LLM_PROVIDER === "openai-compatible"
+    ? process.env.QWEN_LLM_MODEL ?? process.env.OPENAI_MODEL ?? "Qwen/Qwen3.6-35B-A3B-FP8"
     : manifestLlmEnvDefaultString("model", "zai-glm-4.7");
 const USE_COMPACT_LLM_PROMPT = shouldUseCompactLlmPrompt(RESOLVED_LLM_MODEL);
 
@@ -271,6 +275,26 @@ function createLlmProvider() {
     });
   }
 
+  if (RESOLVED_LLM_PROVIDER === "openai-compatible") {
+    return new OpenAICompatibleLLMProvider({
+      apiKey: process.env.QWEN_OPENAI_API_KEY ?? process.env.OPENAI_API_KEY,
+      model: RESOLVED_LLM_MODEL,
+      endpoint: process.env.QWEN_OPENAI_CHAT_COMPLETIONS_URL ?? process.env.OPENAI_CHAT_COMPLETIONS_URL,
+      baseUrl: process.env.QWEN_OPENAI_BASE_URL ?? process.env.OPENAI_BASE_URL,
+      system: systemPrompt,
+      buildUserPrompt: buildLlmUserPrompt,
+      maxCompletionTokens: (args) => profileFor(args.sessionId).maxCompletionTokens,
+      temperature: (args) => profileFor(args.sessionId).temperature,
+      maxRetries: numberFromEnv("OPENAI_COMPATIBLE_MAX_RETRIES") ?? 2,
+      retryInitialDelayMs: numberFromEnv("OPENAI_COMPATIBLE_RETRY_INITIAL_DELAY_MS") ?? 250,
+      retryMaxDelayMs: numberFromEnv("OPENAI_COMPATIBLE_RETRY_MAX_DELAY_MS") ?? 3000,
+      retryJitterMs: numberFromEnv("OPENAI_COMPATIBLE_RETRY_JITTER_MS") ?? 150,
+      debug: {
+        includePrompt: process.env.CUE_DEBUG_PROMPTS !== "false"
+      }
+    });
+  }
+
   return new CerebrasLLMProvider({
     apiKey: process.env.CEREBRAS_API_KEY,
     model: RESOLVED_LLM_MODEL,
@@ -303,7 +327,7 @@ function resolveVideoOutputProvider(): "longlive" | "ltx" | "fluxrt" {
   return "longlive";
 }
 
-function resolveLlmProvider(): "cerebras" | "gemini" {
+function resolveLlmProvider(): "cerebras" | "gemini" | "openai-compatible" {
   const raw = (
     process.env.CUE_LLM_PROVIDER ??
     stringFrom(recordFrom(recordFrom(workflowManifest.providers)?.llm)?.type) ??
@@ -312,6 +336,9 @@ function resolveLlmProvider(): "cerebras" | "gemini" {
     .trim()
     .toLowerCase();
   if (["gemini", "google", "google-gemini"].includes(raw)) return "gemini";
+  if (["openai", "openai-compatible", "qwen", "local-qwen", "local-openai"].includes(raw)) {
+    return "openai-compatible";
+  }
   return "cerebras";
 }
 
@@ -320,7 +347,7 @@ function shouldUseCompactLlmPrompt(model: string): boolean {
   if (override === "true" || override === "1") return true;
   if (override === "false" || override === "0") return false;
   const lower = model.toLowerCase();
-  return lower.includes("glm") || lower.includes("gemini");
+  return lower.includes("glm") || lower.includes("gemini") || lower.includes("qwen");
 }
 
 function ethereaOutputPromptOptions(): Parameters<typeof ethereaSystemPromptForCue>[1] {
@@ -686,29 +713,7 @@ export default {
     dir: process.env.CUE_RECORDING_DIR ?? manifestRecordingString("dir", ".cue/runs")
   },
   llmProvider,
-  transcriptionProvider: deepgramTranscriptionProvider({
-    apiKey: process.env.DEEPGRAM_API_KEY,
-    model: manifestTranscriptionEnvDefaultString("model", "nova-3"),
-    language: manifestTranscriptionEnvDefaultString("language", "en-US"),
-    encoding: process.env.CUE_TRANSCRIPTION_ENCODING,
-    sampleRate: numberFromEnv("CUE_TRANSCRIPTION_SAMPLE_RATE"),
-    channels: numberFromEnv("CUE_TRANSCRIPTION_CHANNELS"),
-    smartFormat: true,
-    interimResults: true,
-    punctuate: true,
-    diarize: process.env.DEEPGRAM_DIARIZE === "true",
-    endpointing: Number(process.env.DEEPGRAM_ENDPOINTING_MS ?? 250),
-    utteranceEndMs: Number(process.env.DEEPGRAM_UTTERANCE_END_MS ?? 1000),
-    ingestInterim: process.env.CUE_INGEST_INTERIM === "true",
-    idleTimeoutSeconds: manifestTranscriptionEnvDefaultNumber(
-      "idleTimeoutSeconds",
-      45
-    ),
-    idleRepeatSeconds: manifestTranscriptionEnvDefaultNumber(
-      "idleTimeoutSeconds",
-      45
-    )
-  }),
+  transcriptionProvider: createEthereaTranscriptionProvider(),
   ...(ethereaVLMProvider ? { vlmProvider: ethereaVLMProvider } : {}),
   createHarness({ sessionId, llmProvider }) {
     profileFor(sessionId);
@@ -803,6 +808,39 @@ export default {
     };
   }
 } satisfies CueServerConfig;
+
+function createEthereaTranscriptionProvider() {
+  const raw = (process.env.CUE_TRANSCRIPTION_PROVIDER ?? "").trim().toLowerCase();
+  if (["qwen", "qwen-asr", "qwen3-asr"].includes(raw)) {
+    return qwenAsrTranscriptionProvider({
+      source: "qwen-asr"
+    });
+  }
+
+  return deepgramTranscriptionProvider({
+    apiKey: process.env.DEEPGRAM_API_KEY,
+    model: manifestTranscriptionEnvDefaultString("model", "nova-3"),
+    language: manifestTranscriptionEnvDefaultString("language", "en-US"),
+    encoding: process.env.CUE_TRANSCRIPTION_ENCODING,
+    sampleRate: numberFromEnv("CUE_TRANSCRIPTION_SAMPLE_RATE"),
+    channels: numberFromEnv("CUE_TRANSCRIPTION_CHANNELS"),
+    smartFormat: true,
+    interimResults: true,
+    punctuate: true,
+    diarize: process.env.DEEPGRAM_DIARIZE === "true",
+    endpointing: Number(process.env.DEEPGRAM_ENDPOINTING_MS ?? 250),
+    utteranceEndMs: Number(process.env.DEEPGRAM_UTTERANCE_END_MS ?? 1000),
+    ingestInterim: process.env.CUE_INGEST_INTERIM === "true",
+    idleTimeoutSeconds: manifestTranscriptionEnvDefaultNumber(
+      "idleTimeoutSeconds",
+      45
+    ),
+    idleRepeatSeconds: manifestTranscriptionEnvDefaultNumber(
+      "idleTimeoutSeconds",
+      45
+    )
+  });
+}
 
 function createVideoOutputProvider(): CueOutputProvider {
   if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {

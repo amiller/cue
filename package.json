@@ -26,7 +26,8 @@
     "eval:longlive-render": "pnpm build && tsx examples/etherea-prompt/longlive-scope-render-eval.ts",
     "eval:moondream-effects": "pnpm build && tsx examples/etherea-prompt/moondream-effect-eval.ts",
     "autoresearch:etherea": "pnpm build && tsx examples/etherea-prompt/autoresearch.ts",
-    "etherea:video-feedback": "pnpm build && tsx examples/etherea-prompt/video-feedback.ts"
+    "etherea:video-feedback": "pnpm build && tsx examples/etherea-prompt/video-feedback.ts",
+    "benchmark:mural:preflight": "node scripts/mural-stack-preflight.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
