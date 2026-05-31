@@ -1,0 +1,15 @@
+{
+  "description": "Held-out transcript beats for the output-model profile eval. Two new-world beats (1, 7) should drive create_scene; the rest evolve the same world (update_scene). Not the production song; synthetic and fixed so the eval is repeatable.",
+  "beats": [
+    { "id": 1, "kind": "new-world", "line": "the city wakes under a bruised violet sky, towers half-swallowed by fog" },
+    { "id": 2, "kind": "same-world", "line": "rain begins to fall across the empty avenues" },
+    { "id": 3, "kind": "same-world", "line": "neon signs flicker awake one by one along the storefronts" },
+    { "id": 4, "kind": "same-world", "line": "a lone figure steps out beneath a broken umbrella" },
+    { "id": 5, "kind": "same-world", "line": "headlights sweep over the wet black asphalt" },
+    { "id": 6, "kind": "same-world", "line": "thunder rolls somewhere far beyond the rooftops" },
+    { "id": 7, "kind": "new-world", "line": "and now we are somewhere else entirely, an open desert at high noon" },
+    { "id": 8, "kind": "same-world", "line": "heat shimmers above the cracked salt flats" },
+    { "id": 9, "kind": "same-world", "line": "a dust devil spins up on the far horizon" },
+    { "id": 10, "kind": "same-world", "line": "the sun bleaches the whole world to bone white" }
+  ]
+}

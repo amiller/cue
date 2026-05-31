@@ -247,7 +247,7 @@
     {
       "name": "video.create_scene",
       "actionType": "video.update_prompt",
-      "description": "Create a new LongLive realtime video scene. Use for the first prompt, explicit reset/switch/show requests, or a hard cut to a different subject, setting, or focal world.",
+      "description": "Start a new scene for the active video output. Use for the first prompt, explicit reset/switch/show requests, or a hard cut to a different subject, setting, or focal world.",
       "cooldownSecondsEnv": "CUE_PROMPT_COOLDOWN_SECONDS",
       "mappedReset": true,
       "inputSchema": {
@@ -255,10 +255,7 @@
         "properties": {
           "prompt": {
             "type": "string",
-            "description": "Complete LongLive video prompt, 60-100 words of natural language prose. Preserve 2-4 central source anchors when safe. Avoid readable text, letters, inscriptions, negative instructions, close-up faces, visible fingers, and multi-scene chains."
-          },
-          "rationale": {
-            "type": "string"
+            "description": "The video prompt for the active output model — for a NEW scene or world. Follow the ACTIVE OUTPUT PROMPT GUIDE in the system prompt for the required length, motion, and shape; do not assume a fixed format."
           },
           "suggestions": {
             "type": "array",
@@ -288,7 +285,7 @@
     {
       "name": "video.update_scene",
       "actionType": "video.update_prompt",
-      "description": "Update the current LongLive realtime video scene without a hard cut. Use for continuity, refinement, release, recognition, color, lighting, mood, and same-world beat refreshes.",
+      "description": "Evolve the current scene for the active video output without a hard cut. Use for continuity, refinement, release, recognition, color, lighting, mood, and same-world beat refreshes.",
       "cooldownSecondsEnv": "CUE_PROMPT_COOLDOWN_SECONDS",
       "mappedReset": false,
       "requiresExistingPrompt": true,
@@ -297,10 +294,7 @@
         "properties": {
           "prompt": {
             "type": "string",
-            "description": "Complete LongLive video prompt, 60-100 words of natural language prose. Preserve the active source setting and 2-4 central source anchors when safe. Avoid readable text, letters, inscriptions, negative instructions, close-up faces, visible fingers, and multi-scene chains."
-          },
-          "rationale": {
-            "type": "string"
+            "description": "The video prompt for the active output model — for evolving the CURRENT scene or world. Follow the ACTIVE OUTPUT PROMPT GUIDE in the system prompt for the required length, motion, and shape; do not assume a fixed format."
           },
           "suggestions": {
             "type": "array",
@@ -393,7 +387,7 @@
         "Same-world refreshes should be selective: threshold objects, sensory material details, reveals, transformations, reversals, resolution shifts, or embodied visual details. Do not act on every vivid line.",
         "After acting, pass until the transcript adds a meaningfully new beat; do not keep polishing the same anchor.",
         "In dense abstract speech, wait longer between prompt updates unless a distinct material anchor arrives. Stories may update closer together only when a new object, place, reveal, transformation, or resolution changes the camera target.",
-        "When acting, preserve 2-4 central source anchors verbatim in the prompt text when safe. If you use a synonym or symbol, keep the original source word too. Do not rename the source's key nouns, state words, or anchor domain into only neighboring imagery.",
+        "When acting, keep the 1-2 most central source words verbatim as the scene's anchor and carry them across updates; if you use a synonym or symbol, keep the original source word too. How much detail to add, and whether to describe a still frame or motion, is set by the ACTIVE OUTPUT PROMPT GUIDE for the current output model.",
         "Use video.create_scene for the first prompt, explicit reset/switch/show requests, hard cuts, or a fundamentally different focal world. Use video.update_scene for same-world refreshes, refinement, release, unlocks, freedom beats, recognition, or resolution."
       ],
       "driftDirective": [

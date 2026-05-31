@@ -40,6 +40,7 @@ import {
   ETHEREA_PROMPT_VERSION,
   ethereaCompactSystemPromptForCue,
   ethereaCompactUserTemplateForCue,
+  ethereaOutputPromptOptionsFor,
   ethereaSystemPromptForCue,
   ethereaUserTemplateForCue
 } from "./prompts.js";
@@ -57,7 +58,7 @@ const CACHE_FLUSH_ENABLED = manifestProgramToolNames().includes(CACHE_FLUSH_TOOL
 const HEADLINE_TOOL_ENABLED = process.env.CUE_HEADLINE_TOOL_ENABLED === "true";
 const PASS_TOOL_ENABLED = process.env.CUE_PASS_TOOL_ENABLED !== "false";
 const CONSECUTIVE_PASS_LIMIT = 3;
-const CONSECUTIVE_UPDATE_SCENE_LIMIT = 3;
+const CONSECUTIVE_UPDATE_SCENE_LIMIT = 8;
 const PROMPT_TOOL_NAMES = CACHE_FLUSH_ENABLED
   ? [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME, CACHE_FLUSH_TOOL_NAME]
   : [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME];
@@ -343,10 +344,19 @@ function qwenLabelTextForContext(args: AssemblyContext): string {
   });
 }
 
-function resolveVideoOutputProvider(): "longlive" | "ltx" | "fluxrt" {
-  const raw = (process.env.CUE_VIDEO_OUTPUT_PROVIDER ?? "").trim().toLowerCase();
+function resolveVideoOutputProvider(): "longlive" | "ltx" | "fluxrt" | "odyssey" {
+  // Falls back to GENERATIVE_PROVIDER so flipping the etherea-side provider also
+  // flips Cue's output-model profile (the etherea backend passes its env to Cue).
+  const raw = (
+    process.env.CUE_VIDEO_OUTPUT_PROVIDER ??
+    process.env.GENERATIVE_PROVIDER ??
+    ""
+  )
+    .trim()
+    .toLowerCase();
   if (raw === "ltx") return "ltx";
   if (["fluxrt", "flux", "flux2-klein", "flux-2-klein"].includes(raw)) return "fluxrt";
+  if (["odyssey", "odyssey-2", "odyssey2", "odyssey-2-max"].includes(raw)) return "odyssey";
   return "longlive";
 }
 
@@ -377,61 +387,18 @@ function shouldUseCompactLlmPrompt(model: string): boolean {
 }
 
 function ethereaOutputPromptOptions(): Parameters<typeof ethereaSystemPromptForCue>[1] {
-  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
-    return {
-      outputModelDescription:
-        "You generate prompts for Etherea FluxRT, a live FLUX.2 Klein image-editing stream.",
-      textRenderingPolicy: "allow-simple-text",
-      outputPromptGuide: [
-        "The active output is FluxRT using FLUX.2 Klein, not LongLive.",
-        "FLUX.2 Klein receives exactly what you write; it does not upsample short prompts, so be descriptive without padding.",
-        "Write natural prose, not keyword lists. Start with the image type or subject, then add setting, lighting, camera or framing, color palette, and the visible state that should change.",
-        "Lighting has the highest impact. Name the light source, quality, direction, and color temperature when it matters.",
-        "Use positive visual descriptions instead of negative prompts or negation. Do not add readable words, labels, signage, captions, UI copy, or typography unless the speaker explicitly asks for exact visible wording.",
-        "If the speaker explicitly asks for visible wording, use only the requested short quoted word or phrase with clear placement, material, color, and font style.",
-        "Style and mood annotations are allowed at the end, for example: Style: cinematic documentary. Mood: quiet, luminous, grounded.",
-        "FluxRT conditions on the current input stream. Use update_scene for same-world edits and preserve the active subject or setting unless a hard reset is requested."
-      ].join("\n")
-    };
-  }
-
-  if (VIDEO_OUTPUT_PROVIDER === "ltx") {
-    return {
-      outputModelDescription:
-        "You generate prompts for an LTX video runtime controlled by Cue scene actions.",
-      outputPromptGuide: [
-        "The active output is LTX, not LongLive.",
-        "Use compact scene directives and put camera, motion, style, and artifact suppression in their dedicated tool fields.",
-        "Treat create_scene as a new generation job unless the configured runtime declares continuity support."
-      ].join("\n")
-    };
-  }
-
-  return {};
+  return ethereaOutputPromptOptionsFor(VIDEO_OUTPUT_PROVIDER);
 }
 
 function createScenePromptTool(): MappedActionTool {
   return realtimeVideoPromptTool({
     name: CREATE_SCENE_TOOL_NAME,
     reset: true,
-    description:
-      VIDEO_OUTPUT_PROVIDER === "fluxrt"
-        ? [
-            "Create a new Etherea FluxRT image-editing scene using FLUX.2 Klein.",
-            "Use this for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.",
-            "This tool maps to a FluxRT stream prompt update with reset=true. The current input stream still provides visual context."
-          ]
-        : VIDEO_OUTPUT_PROVIDER === "ltx"
-        ? [
-            "Create a new LTX video generation scene.",
-            "Use this for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.",
-            "This tool maps to a new LTX generation job. Ignore prior scene elements unless the transcript explicitly asks to preserve them."
-          ]
-        : [
-            "Create a new LongLive realtime video scene.",
-            "Use this for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.",
-            "This tool always maps to reset=true. Ignore prior scene elements unless the transcript explicitly asks to preserve them."
-          ]
+    description: [
+      "Start a new scene for the active video output (a hard cut / fresh world).",
+      "Use this for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.",
+      "How to WRITE the prompt for the current output model is in the ACTIVE OUTPUT PROMPT GUIDE in the system prompt."
+    ]
   });
 }
 
@@ -439,27 +406,12 @@ function updateScenePromptTool(): MappedActionTool {
   return realtimeVideoPromptTool({
     name: UPDATE_SCENE_TOOL_NAME,
     reset: false,
-    description:
-      VIDEO_OUTPUT_PROVIDER === "fluxrt"
-        ? [
-            "Update the live Etherea FluxRT image-editing stream using FLUX.2 Klein.",
-            "Use this for continuity, refinement, release, recognition, color, lighting, mood, and same-world beat refreshes.",
-            "FluxRT conditions on the current visual stream, so preserve the active subject or setting when the transcript is evolving the same world.",
-            "It is unavailable before the first scene has been created."
-          ]
-        : VIDEO_OUTPUT_PROVIDER === "ltx"
-        ? [
-            "Submit a refined LTX scene request using the same visual world as context.",
-            "Use this for continuity, refinement, release, recognition, color, lighting, mood, and gradual evolution inside the current visual world.",
-            "Use this as a same-world refresh when a long-running scene has become visually sticky but the transcript has not asked for a hard reset.",
-            "LTX continuity is advisory unless the configured runtime conditions on prior frames. It is unavailable before the first scene has been created."
-          ]
-        : [
-            "Update the current LongLive realtime video scene without a hard cut.",
-            "Use this for continuity, refinement, release, unlocks, recognition, color, lighting, mood, and gradual evolution inside the current visual world.",
-            "Use this as a same-world refresh when a long-running scene has become visually sticky but the transcript has not asked for a hard reset.",
-            "This tool always maps to reset=false. It is unavailable before the first scene has been created."
-          ],
+    description: [
+      "Evolve the current scene for the active video output without a hard cut.",
+      "Use this for continuity, refinement, release, recognition, colour, lighting, mood, and same-world beat refreshes.",
+      "How to WRITE the update for the current output model is in the ACTIVE OUTPUT PROMPT GUIDE in the system prompt.",
+      "It is unavailable before the first scene has been created."
+    ],
     requireExistingPrompt: true
   });
 }
@@ -630,18 +582,21 @@ function realtimeVideoPromptTool(options: {
           "Do not use this for idle drift unless the runtime profile explicitly enables idle drift.",
           "Presentation framing is not automatically ambient conversation. If style context indicates a talk, keynote, lecture, demo, critique, or explanation and the cleaned cue expresses motivation, structure, comparison, planning, decision-making, tradeoffs, or explanation that can hold visually, use update_scene with a calm visual proxy.",
           "Do not use this for ambient conversation, logistics, provider discussion, unclear speech, or line-by-line continuation of the same motif.",
-      VIDEO_OUTPUT_PROVIDER === "ltx"
-        ? "The prompt must be a compact 25-60 word directive for one subject in one setting; put camera, motion, style, and artifact suppression in their dedicated fields."
-        : VIDEO_OUTPUT_PROVIDER === "fluxrt"
-        ? "The prompt must be descriptive FLUX.2 Klein prose, usually 30-120 words, with clear subject, setting, lighting, camera or framing, palette, and concrete visual state. Do not use negative prompt syntax."
-        : "The prompt must be 60-100 words of natural prose describing one continuous video scene, not keyword tags."
+      "Write the 'prompt' field exactly as the ACTIVE OUTPUT PROMPT GUIDE in the system prompt requires for the current output model — its length, whether it is a still frame or motion, and the create_scene-vs-update_scene shape."
     ].join(" "),
     inputSchema: {
       type: "object",
       properties: videoPromptToolProperties(),
       required: ["prompt"]
     },
-    cooldownSeconds: Number(process.env.CUE_PROMPT_COOLDOWN_SECONDS ?? 0),
+    // Cadence is profile-aware. Odyssey is a persistent world model: a full re-prompt
+    // fights its running state, so reserve create_scene (a jarring world reset) behind a
+    // long min-gap and let frequent update_scene deltas carry the beats. FLUX (a per-frame
+    // still editor) keeps the short shared cooldown for both tools.
+    cooldownSeconds:
+      VIDEO_OUTPUT_PROVIDER === "odyssey" && options.reset
+        ? Number(process.env.CUE_ODYSSEY_CREATE_MIN_GAP_SECONDS ?? 20)
+        : Number(process.env.CUE_PROMPT_COOLDOWN_SECONDS ?? 0),
     eligibility: (context) => {
       const eligibility = ethereaPromptEligibility(context);
       if (!eligibility.eligible) return eligibility;
@@ -651,15 +606,22 @@ function realtimeVideoPromptTool(options: {
           reason: "create a scene before using continuity updates"
         };
       }
+      // Odyssey persists its own world, so a long run of update deltas is correct — do not
+      // force a create_scene (a visible reset) after a streak. FLUX caps the streak so a
+      // sticky still frame gets hard-refreshed.
+      const consecutiveUpdateLimit =
+        VIDEO_OUTPUT_PROVIDER === "odyssey"
+          ? Number(process.env.CUE_ODYSSEY_UPDATE_LIMIT ?? 1000)
+          : CONSECUTIVE_UPDATE_SCENE_LIMIT;
       if (
         options.name === UPDATE_SCENE_TOOL_NAME &&
         consecutiveSuccessfulToolCalls(context, UPDATE_SCENE_TOOL_NAME) >=
-          CONSECUTIVE_UPDATE_SCENE_LIMIT
+          consecutiveUpdateLimit
       ) {
         return {
           eligible: false,
           reason:
-            "video.update_scene has already been used three times in a row; pass or create a new scene before another update"
+            "video.update_scene has been used many times in a row; create a new scene to hard-refresh the world before another update"
         };
       }
       return eligibility;
@@ -918,7 +880,11 @@ function createVideoOutputProvider(): CueOutputProvider {
 }
 
 function videoPromptActionType(reset: boolean): string {
-  if (VIDEO_OUTPUT_PROVIDER === "ltx" || VIDEO_OUTPUT_PROVIDER === "fluxrt") {
+  if (
+    VIDEO_OUTPUT_PROVIDER === "ltx" ||
+    VIDEO_OUTPUT_PROVIDER === "fluxrt" ||
+    VIDEO_OUTPUT_PROVIDER === "odyssey"
+  ) {
     return reset ? VIDEO_SCENE_CREATE_ACTION_TYPE : VIDEO_SCENE_UPDATE_ACTION_TYPE;
   }
   return ACTION_TYPE;
@@ -926,10 +892,7 @@ function videoPromptActionType(reset: boolean): string {
 
 function videoPromptToolProperties(): Record<string, JsonObject> {
   const shared = {
-    rationale: {
-      type: "string",
-      description: "Brief reason this cue should update the video prompt."
-    },
+    // rationale removed 2026-05-30: ~64 tokens/decision of decode the model never showed FluxRT.
     suggestions: {
       type: "array",
       items: { type: "string" },
@@ -968,22 +931,14 @@ function videoPromptToolProperties(): Record<string, JsonObject> {
     };
   }
 
-  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
-    return {
-      prompt: {
-        type: "string",
-        description:
-          "Descriptive FLUX.2 Klein prose prompt, usually 30-120 words. Write exactly what the live FluxRT image-editing stream should show: one subject in one setting, with concrete visual details, lighting, camera or framing, color palette, and visible state. Do not add readable words, labels, signage, captions, UI copy, or typography unless the speaker explicitly asks for exact visible wording. If explicitly asked, use only the requested short quoted wording and describe placement, material, color, and font style. Use positive visual descriptions instead of negative prompts or negation. Add Style: ... Mood: ... at the end when useful."
-      },
-      ...shared
-    };
-  }
-
+  // fluxrt / odyssey / longlive: keep the tool SCHEMA model-agnostic. The model-specific
+  // shape (length, still-vs-motion, create=seed vs update=delta) lives in the system-prompt
+  // ACTIVE OUTPUT PROMPT GUIDE, not in the tool description.
   return {
-      prompt: {
-        type: "string",
-        description:
-          "Complete LongLive video prompt, 60-100 words of natural language prose. Include camera direction, a visible light source or lighting condition, and a 2-3 color palette. Preserve 2-4 central source anchors from the transcript when they carry the scene. Do not use quotation marks, do not quote transcript phrases, do not wrap names or titles in quotes, do not ask for language artifacts, and avoid prompt terms like words, text, letters, lettering, typography, writing, written, script, inscription, readable, legible, labels, pages, documents, statements, screens, displays, or captions. Do not use workaround phrases like 'not as words'; describe the positive visual form directly. Verify the prompt field itself contains the chosen anchors before calling this tool."
+    prompt: {
+      type: "string",
+      description:
+        "The video prompt for the active output model. Follow the ACTIVE OUTPUT PROMPT GUIDE in the system prompt for the required length, motion, and create_scene-vs-update_scene shape — do not assume a fixed format."
     },
     ...shared
   };
@@ -999,7 +954,9 @@ function optionalVideoPromptField(
 
 function sanitizePromptForActiveOutput(value: unknown): string {
   const raw = typeof value === "string" ? value : "";
-  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
+  if (VIDEO_OUTPUT_PROVIDER === "fluxrt" || VIDEO_OUTPUT_PROVIDER === "odyssey") {
+    // Light touch only: Odyssey is a motion/world model, so do NOT run the LongLive
+    // text-avoidance rewrites that would mangle motion verbs.
     return raw.replace(/\s+/g, " ").trim();
   }
   return sanitizeVideoPrompt(raw);
@@ -1700,10 +1657,13 @@ function renderCompactRuntimePolicy(profile: EthereaRuntimeProfile): string {
   if (!profile.updatePolicy.trim()) return "";
   return [
     "[RUNTIME POLICY]",
-    "Act on explicit show/reset/switch requests and on stable visual anchors.",
-    "Pass on filler, repetition, logistics, provider/debug discussion, unclear fragments, and connective speech.",
-    "After acting, pass until the transcript adds a meaningfully new beat.",
-    "For same-world changes, prefer update_scene; for first prompt or hard cuts, use create_scene."
+    "While speech is active, keep producing beats: act on essentially every beat, at least once every few seconds.",
+    "Use create_scene for the first prompt, an explicit show/reset/switch, or when recent speech introduces a genuinely new subject, setting, or world.",
+    "When recent speech adds no new subject or world, do NOT pass: issue an update_scene that evolves the established scene while preserving its subject and source anchors.",
+    "Pass only when there is no new speech at all (silence or drift), never merely because a line is filler, connective, or a restatement.",
+    "Prefer update_scene for same-world refreshes; reserve create_scene for a hard cut to a new world.",
+    "Vary the opening words of every prompt: never reuse a fixed template. Open each prompt differently so consecutive prompts do not share the same first words. Keep the source anchors, but change the framing and phrasing.",
+    "Write each prompt exactly as the ACTIVE OUTPUT PROMPT GUIDE specifies for the current output model — its length, whether it is a still frame or motion, and the create_scene-vs-update_scene shape."
   ].join("\n");
 }
 

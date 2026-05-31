@@ -201,6 +201,63 @@ export interface EthereaSystemPromptForCueOptions {
   textRenderingPolicy?: "avoid-text" | "allow-simple-text";
 }
 
+// The ONLY home for output-model-specific prompt guidance. Each branch owns its model's
+// length / motion / still-vs-world rules AND how create_scene/update_scene should be written
+// for it. Pure function of the provider so server.config and the eval build the same guide.
+// Keep the manifest tool schema + the programmatic tool descriptions model-agnostic; the
+// per-model shape lives here.
+export function ethereaOutputPromptOptionsFor(
+  provider: "longlive" | "ltx" | "fluxrt" | "odyssey"
+): EthereaSystemPromptForCueOptions {
+  if (provider === "fluxrt") {
+    return {
+      outputModelDescription:
+        "You generate prompts for Etherea FluxRT, a live FLUX.2 Klein image-editing stream.",
+      textRenderingPolicy: "allow-simple-text",
+      outputPromptGuide: [
+        "The active output is FluxRT (FLUX.2 Klein): a few-step still-image editor. It renders ONE FROZEN STILL IMAGE per prompt and CANNOT animate.",
+        "HARD RULE 1 - STILL FRAME ONLY: describe only what is visible in a single frozen instant. CONVERT any motion in the speech into a frozen depiction: 'rain begins to fall' becomes 'a rain-streaked avenue, droplets glinting in mid-air'; 'she steps out' becomes 'a lone figure paused mid-stride in the doorway'; 'headlights sweep' becomes 'headlight beams streaked across wet asphalt'. Use NO motion or camera-movement verbs (no pushes in, sweeps, drifts, steps, falls, spirals, rolls, begins to, slowly) and no change over time. Also avoid flicker, shimmer, pulse, spill, cascade, billow, swirl, waver, ripple — use static equivalents (glowing, lit, scattered, draped, curled, etched).",
+        "HARD RULE 2 - LENGTH: 40-70 words, never exceed 70. Do not append running 'Lighting:'/'Palette:' inventories that balloon the count.",
+        "Build the frame around ONE hero subject and deepen IT — material, surface, form, light. Do not stack multiple distinct subjects or name exact positions or counts; the model blends or drops extras and the live input frame already fixes the layout.",
+        "Spend the words on lighting (named source, direction, quality — highest impact), a tight 2-3 colour palette, and one coherent style. It receives exactly what you write and does not upsample.",
+        "create_scene = a fresh still frame for a new subject or world. update_scene = the SAME subject re-rendered as a new still frame with changed light, colour, material, or angle.",
+        "Positive only: negatives and 'no / without X' are ignored. Avoid readable text, signage, captions, close-up faces, and hands. A short 'Style: ... Mood: ...' tag at the very end is allowed."
+      ].join("\n")
+    };
+  }
+
+  if (provider === "odyssey") {
+    return {
+      outputModelDescription:
+        "You generate prompts for Odyssey-2, a real-time interactive generative WORLD model: it streams continuous video (~20fps) and persists its own world, evolving forward from a seed prompt plus live steering.",
+      textRenderingPolicy: "avoid-text",
+      outputPromptGuide: [
+        "The active output is Odyssey-2, a real-time WORLD model that GENERATES and PERSISTS its own continuous video and keeps running between your prompts. You are steering a live world, not repainting a frame, and it does not restyle the input.",
+        "create_scene = INITIALIZE A NEW WORLD (rare, a deliberate teleport): a full, rich, present-continuous seed — terrain and surfaces, visual style, ONE main subject, a named light source and time of day, palette, and how things move. Front-load the detail here.",
+        "update_scene = ONE SHORT IMPERATIVE DELTA. Aim 8-18 words, never over 20. State ONLY the single change as a command: 'rain starts, lamps flare amber'; 'push the camera in on the figure'; 'a second figure enters from the left'; 'shift the sky to dusk'.",
+        "On update_scene do NOT restate the setting, palette, camera, subject, or anything already on screen — the running world already holds them, and restating re-anchors it and causes a visible jump. Only occasionally (every few updates) add a 3-4 word re-anchor like 'keep the figure, violet palette'.",
+        "Motion is the point: present-tense action, one subject and one action (and at most one camera move) per delta.",
+        "Positive only: there is no negative prompt — to remove something, command the clean replacement ('clear the fog', 'warm the key light'), never 'no X'.",
+        "Stay in-distribution for stability: one clear subject, calm legible scenes. Avoid dense crowds, many actors, frantic motion, exotic mashups, readable text, close-up faces, and hands."
+      ].join("\n")
+    };
+  }
+
+  if (provider === "ltx") {
+    return {
+      outputModelDescription:
+        "You generate prompts for an LTX video runtime controlled by Cue scene actions.",
+      outputPromptGuide: [
+        "The active output is LTX, not LongLive.",
+        "Use compact scene directives and put camera, motion, style, and artifact suppression in their dedicated tool fields.",
+        "Treat create_scene as a new generation job unless the configured runtime declares continuity support."
+      ].join("\n")
+    };
+  }
+
+  return {};
+}
+
 export function ethereaSystemPromptForCue(toolNames: {
   createSceneTool: string;
   updateSceneTool: string;
@@ -314,11 +371,11 @@ ${toolNames.cacheFlushTool ? `Call ${toolNames.cacheFlushTool} only when the vis
 Presentation context matters: style tags may indicate a talk, keynote, lecture, demo, critique, or explanation. In that context, stable rhetorical states such as motivation, structure, comparison, planning, tradeoffs, and decision-making can become calm visual proxies: maps, planning surfaces, architecture, stages, diagrams, or systems. Still pass on pure filler and self-correction after removing disfluency. Do not turn setup phrases like "let me structure this better" or "I'm going to ask" into planning imagery unless the cue also names the actual topic, claim, object, or contrast to visualize.
 
 Prompt rules for scene tools:
-- Write 30-100 words of natural visual prose, not keyword lists.
+- Write natural visual prose, not keyword lists, at the length the ACTIVE OUTPUT PROMPT GUIDE specifies for the current output model.
 - Describe one clear subject in one setting.
 - Include concrete source anchors from the transcript when they carry meaning.
 - Include camera/framing, lighting source and quality, and a 2-3 color palette.
-- Use subtle motion only.
+- Handle motion as the ACTIVE OUTPUT PROMPT GUIDE specifies for the current output model (a still-frame model wants none; a video or world model wants described motion).
 - Use positive visual descriptions instead of negation.
 - Preserve the active subject or setting when using ${toolNames.updateSceneTool}.
 - ${textPolicy}
