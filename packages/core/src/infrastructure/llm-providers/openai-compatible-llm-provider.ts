@@ -107,7 +107,13 @@ export class OpenAICompatibleLLMProvider implements LLMProvider {
       parallel_tool_calls: false,
       stream: false,
       temperature,
-      max_tokens: maxCompletionTokens
+      max_tokens: maxCompletionTokens,
+      // Anti-repetition (2026-05-30): the llama.cpp OpenAI chat route ignores server-default
+      // DRY/repeat penalties, so without these sent per-request the model re-uses the same
+      // prompt opening every call ("The amber pulse from..."). frequency/presence are standard
+      // OpenAI params (safe on any backend). Env-overridable; default to 0 = off for non-llama.
+      frequency_penalty: Number(process.env.CUE_FREQUENCY_PENALTY ?? 0.7),
+      presence_penalty: Number(process.env.CUE_PRESENCE_PENALTY ?? 0.4)
     };
     if (this.toolChoice !== "omitted") {
       requestBody.tool_choice = this.toolChoice;
