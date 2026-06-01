@@ -263,6 +263,36 @@ export function ethereaOutputPromptOptionsFor(
   return {};
 }
 
+// Pipeline mode: ONE decision drives a two-stage chain (upstream MOTION model -> downstream
+// FLUX look/compose pass). The single LLM call emits BOTH a `motionPrompt` and a `lookPrompt`
+// in each create_scene/update_scene call, so the two are inherently coordinated on the same
+// beat. We compose the two per-stage guides from ethereaOutputPromptOptionsFor so the pipeline
+// guide stays in lockstep with the single-output guides (one home for model rules).
+export function ethereaPipelinePromptOptionsFor(
+  motion: "longlive" | "ltx" | "odyssey",
+  look: "fluxrt"
+): EthereaSystemPromptForCueOptions {
+  const motionOptions = ethereaOutputPromptOptionsFor(motion);
+  const lookOptions = ethereaOutputPromptOptionsFor(look);
+  return {
+    outputModelDescription:
+      `You drive a TWO-STAGE live video pipeline in a single decision: an upstream MOTION model (${motion}) generates a moving world, and its frames feed a downstream LOOK model (FLUX.2 Klein) that composes and restyles each frame into the final image the audience sees.`,
+    textRenderingPolicy: lookOptions.textRenderingPolicy ?? "avoid-text",
+    outputPromptGuide: [
+      "This output is a TWO-STAGE PIPELINE and you control both stages in ONE decision. Every create_scene / update_scene call MUST fill BOTH prompt fields:",
+      "- `motionPrompt` -> the upstream MOTION stage: it MOVES the world and its frames are fed downstream.",
+      "- `lookPrompt` -> the downstream LOOK stage (FLUX): it composes and restyles that moving frame into the final image.",
+      "Both fields describe the SAME beat and the SAME core subject — they differ only in JOB: motionPrompt owns movement and continuity, lookPrompt owns the composed look (subject, lighting, palette, style). Do NOT let the two fields drift onto different subjects, or FLUX will compose against a frame it was not handed.",
+      "",
+      `### motionPrompt rules (MOTION stage — ${motion})`,
+      motionOptions.outputPromptGuide ?? "",
+      "",
+      "### lookPrompt rules (LOOK stage — FLUX.2 Klein)",
+      lookOptions.outputPromptGuide ?? ""
+    ].join("\n")
+  };
+}
+
 export function ethereaSystemPromptForCue(toolNames: {
   createSceneTool: string;
   updateSceneTool: string;

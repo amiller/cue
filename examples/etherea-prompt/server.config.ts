@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  type Action,
   type AssemblyContext,
   type ActivationPolicy,
   CerebrasLLMProvider,
@@ -41,9 +42,15 @@ import {
   ethereaCompactSystemPromptForCue,
   ethereaCompactUserTemplateForCue,
   ethereaOutputPromptOptionsFor,
+  ethereaPipelinePromptOptionsFor,
   ethereaSystemPromptForCue,
   ethereaUserTemplateForCue
 } from "./prompts.js";
+import {
+  parseVideoOutputStages,
+  resolveMotionDelivery,
+  type VideoOutputStage
+} from "./video-output-stages.js";
 
 const CREATE_SCENE_TOOL_NAME = "video.create_scene";
 const UPDATE_SCENE_TOOL_NAME = "video.update_scene";
@@ -75,7 +82,37 @@ const PROMPT_HISTORY_TOOL_NAMES = [
   LEGACY_TOOL_NAME
 ];
 const ACTION_TYPE = "video.update_prompt";
-const VIDEO_OUTPUT_PROVIDER = resolveVideoOutputProvider();
+// CUE_VIDEO_OUTPUT_PROVIDER may be a single value ("fluxrt") or a comma list
+// ("odyssey,flux") where order is upstream -> downstream. The downstream LOOK stage
+// (what the audience sees) is the LAST stage; every existing single-output branch keys
+// off VIDEO_OUTPUT_PROVIDER, so it stays the look/active stage.
+const VIDEO_OUTPUT_STAGES = parseVideoOutputStages(
+  process.env.CUE_VIDEO_OUTPUT_PROVIDER ?? process.env.GENERATIVE_PROVIDER
+);
+const VIDEO_OUTPUT_PROVIDER: VideoOutputStage =
+  VIDEO_OUTPUT_STAGES[VIDEO_OUTPUT_STAGES.length - 1] ?? "longlive";
+const MOTION_STAGE: VideoOutputStage | null =
+  VIDEO_OUTPUT_STAGES.length > 1 ? VIDEO_OUTPUT_STAGES[0] ?? null : null;
+// The single-call pipeline only engages for the supported shape: an upstream motion model
+// feeding the FLUX composer. Anything else (e.g. a lone stage, or a list without FLUX last)
+// falls back to the long-standing single-output behaviour.
+const PIPELINE_ACTIVE =
+  MOTION_STAGE !== null && MOTION_STAGE !== "fluxrt" && VIDEO_OUTPUT_PROVIDER === "fluxrt";
+const MOTION_OUTPUT_ID = process.env.CUE_MOTION_OUTPUT_ID ?? "etherea_motion";
+const LOOK_OUTPUT_ID =
+  process.env.CUE_LOOK_OUTPUT_ID ?? process.env.CUE_FLUXRT_OUTPUT_ID ?? "etherea_video";
+// How the motion prompt reaches the multi stream manager: "fanout" (the shared
+// runtime-prompt-fanout, tagged with a stream target — the manager routes it to the Odyssey
+// stream when it is live) or "native" (the motion model's own provider). See resolveMotionDelivery.
+const MOTION_DELIVERY = MOTION_STAGE ? resolveMotionDelivery(MOTION_STAGE, process.env.CUE_MOTION_DELIVERY) : "native";
+// Stream target name the manager routes the motion prompt to (defaults to the motion stage name).
+const MOTION_TARGET = process.env.CUE_MOTION_TARGET ?? MOTION_STAGE ?? "motion";
+if (MOTION_STAGE !== null && !PIPELINE_ACTIVE) {
+  console.warn(
+    `[etherea] CUE_VIDEO_OUTPUT_PROVIDER="${VIDEO_OUTPUT_STAGES.join(",")}" is not a supported pipeline ` +
+      `(expected <motion>,fluxrt); falling back to single output "${VIDEO_OUTPUT_PROVIDER}".`
+  );
+}
 const RESOLVED_LLM_PROVIDER = resolveLlmProvider();
 const RESOLVED_LLM_MODEL =
   RESOLVED_LLM_PROVIDER === "gemini"
@@ -344,22 +381,6 @@ function qwenLabelTextForContext(args: AssemblyContext): string {
   });
 }
 
-function resolveVideoOutputProvider(): "longlive" | "ltx" | "fluxrt" | "odyssey" {
-  // Falls back to GENERATIVE_PROVIDER so flipping the etherea-side provider also
-  // flips Cue's output-model profile (the etherea backend passes its env to Cue).
-  const raw = (
-    process.env.CUE_VIDEO_OUTPUT_PROVIDER ??
-    process.env.GENERATIVE_PROVIDER ??
-    ""
-  )
-    .trim()
-    .toLowerCase();
-  if (["ltx", "ltx2", "ltx-2", "ltxv"].includes(raw)) return "ltx";
-  if (["fluxrt", "flux", "flux2-klein", "flux-2-klein"].includes(raw)) return "fluxrt";
-  if (["odyssey", "odyssey-2", "odyssey2", "odyssey-2-max"].includes(raw)) return "odyssey";
-  return "longlive";
-}
-
 function resolveLlmProvider(): "cerebras" | "gemini" | "openai-compatible" | "qwen-label-sidecar" {
   const raw = (
     process.env.CUE_LLM_PROVIDER ??
@@ -387,6 +408,10 @@ function shouldUseCompactLlmPrompt(model: string): boolean {
 }
 
 function ethereaOutputPromptOptions(): Parameters<typeof ethereaSystemPromptForCue>[1] {
+  // PIPELINE_ACTIVE already narrows MOTION_STAGE to a non-null, non-fluxrt motion stage.
+  if (PIPELINE_ACTIVE) {
+    return ethereaPipelinePromptOptionsFor(MOTION_STAGE, "fluxrt");
+  }
   return ethereaOutputPromptOptionsFor(VIDEO_OUTPUT_PROVIDER);
 }
 
@@ -587,7 +612,7 @@ function realtimeVideoPromptTool(options: {
     inputSchema: {
       type: "object",
       properties: videoPromptToolProperties(),
-      required: ["prompt"]
+      required: PIPELINE_ACTIVE ? ["motionPrompt", "lookPrompt"] : ["prompt"]
     },
     // Cadence is profile-aware. Odyssey is a persistent world model: a full re-prompt
     // fights its running state, so reserve create_scene (a jarring world reset) behind a
@@ -627,24 +652,31 @@ function realtimeVideoPromptTool(options: {
       return eligibility;
     },
     mapper: (call, context) => {
-      const sourceTranscript = sourceTranscriptForContext(context);
+      const actionType = videoPromptActionType(options.reset);
+      const sharedPayload: JsonObject = {
+        reset: options.reset,
+        rationale: call.arguments.rationale ?? null,
+        suggestions: normalizeSuggestions(call.arguments.suggestions),
+        source: context.cue?.name === "idle" ? "cue:drift" : "cue",
+        cue: context.cue?.name ?? null,
+        promptVersion: ETHEREA_PROMPT_VERSION,
+        sourceTranscript: sourceTranscriptForContext(context)
+      };
+
+      if (PIPELINE_ACTIVE) {
+        return buildPipelineSceneActions(call.arguments, actionType, sharedPayload);
+      }
 
       return [
         {
-          type: videoPromptActionType(options.reset),
+          type: actionType,
           payload: {
             prompt: sanitizePromptForActiveOutput(call.arguments.prompt),
             ...optionalVideoPromptField(call.arguments, "camera"),
             ...optionalVideoPromptField(call.arguments, "motion"),
             ...optionalVideoPromptField(call.arguments, "style"),
             ...optionalVideoPromptField(call.arguments, "negativePrompt"),
-            reset: options.reset,
-            rationale: call.arguments.rationale ?? null,
-            suggestions: normalizeSuggestions(call.arguments.suggestions),
-            source: context.cue?.name === "idle" ? "cue:drift" : "cue",
-            cue: context.cue?.name ?? null,
-            promptVersion: ETHEREA_PROMPT_VERSION,
-            sourceTranscript
+            ...sharedPayload
           }
         }
       ];
@@ -688,12 +720,33 @@ async function forwardPromptActionToEaselAgent(
   }
 }
 
+// Pipeline fan-out: one tool call carries motionPrompt + lookPrompt; emit one action per
+// stage, each tagged with its output id so the routing primitive (outputProviderHandlesAction)
+// delivers it only to the owning provider. Stages with an empty prompt are dropped.
+function buildPipelineSceneActions(
+  args: JsonObject,
+  actionType: string,
+  sharedPayload: JsonObject
+): Action[] {
+  const stages: Array<{ outputId: string; stage: "motion" | "look"; prompt: string }> = [
+    { outputId: MOTION_OUTPUT_ID, stage: "motion", prompt: sanitizePromptForActiveOutput(args.motionPrompt) },
+    { outputId: LOOK_OUTPUT_ID, stage: "look", prompt: sanitizePromptForActiveOutput(args.lookPrompt) }
+  ];
+  return stages
+    .filter((entry) => entry.prompt.trim().length > 0)
+    .map((entry) => ({
+      type: actionType,
+      outputId: entry.outputId,
+      payload: { prompt: entry.prompt, stage: entry.stage, ...sharedPayload }
+    }));
+}
+
 export default {
   port: manifestServerNumber("port", 8792),
   staticDir: resolve("examples/playground/public"),
   workflowManifest,
   outputs: manifestOutputs(),
-  outputProviders: [createVideoOutputProvider()],
+  outputProviders: createVideoOutputProviders(),
   recording: {
     enabled:
       process.env.CUE_RECORDING_ENABLED !== "false" &&
@@ -830,10 +883,46 @@ function createEthereaTranscriptionProvider() {
   });
 }
 
-function createVideoOutputProvider(): CueOutputProvider {
-  if (VIDEO_OUTPUT_PROVIDER === "fluxrt") {
+// In pipeline mode register both stages as distinct output providers (distinct output ids
+// so action.outputId routing reaches the right one). Otherwise the long-standing single
+// provider for the one active stage.
+function createVideoOutputProviders(): CueOutputProvider[] {
+  if (!PIPELINE_ACTIVE || MOTION_STAGE === null) return [createVideoOutputProvider()];
+  return [
+    createMotionStageProvider(MOTION_STAGE, MOTION_OUTPUT_ID),
+    createVideoOutputProvider("fluxrt", LOOK_OUTPUT_ID)
+  ];
+}
+
+// The upstream motion stage. By default (odyssey) it rides the SAME multi stream manager fanout
+// as FLUX, tagged with its own stream target, so the manager delivers the motion prompt to the
+// Odyssey stream once it is added to the live session — no Cue restart, no per-session reshaping.
+// CUE_MOTION_DELIVERY=native falls back to the motion model's own provider (Scope / LTX endpoint).
+function createMotionStageProvider(stage: VideoOutputStage, outputId: string): CueOutputProvider {
+  if (MOTION_DELIVERY === "fanout") {
     return ethereaFluxRtOutputProvider({
-      outputId: process.env.CUE_FLUXRT_OUTPUT_ID ?? "etherea_video",
+      name: `etherea.motion.${stage}`,
+      outputId,
+      label: process.env.CUE_MOTION_OUTPUT_LABEL ?? `Etherea Motion (${stage})`,
+      ethereaUrl: process.env.CUE_ETHEREA_URL ?? process.env.ETHEREA_URL,
+      fanoutEndpointUrl:
+        process.env.CUE_ETHEREA_MOTION_FANOUT_URL ?? process.env.CUE_ETHEREA_FLUXRT_FANOUT_URL,
+      target: MOTION_TARGET,
+      sourceUrl: process.env.CUE_MOTION_SOURCE_URL,
+      model: process.env.CUE_MOTION_MODEL ?? stage,
+      dryRun: process.env.CUE_FLUXRT_DRY_RUN === "true"
+    });
+  }
+  return createVideoOutputProvider(stage, outputId);
+}
+
+function createVideoOutputProvider(
+  stage: VideoOutputStage = VIDEO_OUTPUT_PROVIDER,
+  outputIdOverride?: string
+): CueOutputProvider {
+  if (stage === "fluxrt") {
+    return ethereaFluxRtOutputProvider({
+      outputId: outputIdOverride ?? process.env.CUE_FLUXRT_OUTPUT_ID ?? "etherea_video",
       label: process.env.CUE_FLUXRT_OUTPUT_LABEL ?? manifestOutputLabel("etherea_video", "Etherea FluxRT"),
       ethereaUrl: process.env.CUE_ETHEREA_URL ?? process.env.ETHEREA_URL,
       fanoutEndpointUrl: process.env.CUE_ETHEREA_FLUXRT_FANOUT_URL,
@@ -844,9 +933,9 @@ function createVideoOutputProvider(): CueOutputProvider {
     });
   }
 
-  if (VIDEO_OUTPUT_PROVIDER === "ltx") {
+  if (stage === "ltx") {
     return ltxVideoOutputProvider({
-      outputId: process.env.CUE_LTX_OUTPUT_ID ?? "etherea_video",
+      outputId: outputIdOverride ?? process.env.CUE_LTX_OUTPUT_ID ?? "etherea_video",
       label: process.env.CUE_LTX_OUTPUT_LABEL ?? manifestOutputLabel("etherea_video", "Etherea Video"),
       model: process.env.CUE_LTX_MODEL ?? "ltx-2",
       modelVersion: process.env.CUE_LTX_MODEL_VERSION,
@@ -859,14 +948,20 @@ function createVideoOutputProvider(): CueOutputProvider {
     });
   }
 
-    return scopeLongLiveOutputProvider({
-    outputId: manifestScopeOutputProviderString("outputId", "etherea_video"),
+  // longlive / odyssey both stream through Scope; odyssey selects its own pipeline.
+  const odyssey = stage === "odyssey";
+  return scopeLongLiveOutputProvider({
+    outputId: outputIdOverride ?? manifestScopeOutputProviderString("outputId", "etherea_video"),
     label: manifestOutputLabel("etherea_video", "Etherea Video"),
     scopeUrl: manifestEnvString("scopeUrlEnv") ?? process.env.SCOPE_URL,
     whepUrl: manifestEnvString("whepUrlEnv") ?? process.env.SCOPE_WHEP_URL,
     rtmpUrl: manifestEnvString("rtmpUrlEnv") ?? process.env.RTMP_URL,
-    pipelineId: manifestEnvDefaultString("pipelineId", "longlive"),
-    streamPath: manifestEnvDefaultString("streamPath", "longlive"),
+    pipelineId: odyssey
+      ? process.env.CUE_ODYSSEY_PIPELINE_ID ?? "odyssey"
+      : manifestEnvDefaultString("pipelineId", "longlive"),
+    streamPath: odyssey
+      ? process.env.CUE_ODYSSEY_STREAM_PATH ?? "odyssey"
+      : manifestEnvDefaultString("streamPath", "longlive"),
     width: numberFromEnv("CUE_SCOPE_WIDTH") ?? manifestScopeSize("width", 832),
     height: numberFromEnv("CUE_SCOPE_HEIGHT") ?? manifestScopeSize("height", 480),
     actionTypes: [
@@ -899,6 +994,25 @@ function videoPromptToolProperties(): Record<string, JsonObject> {
       description: "Optional short follow-up phrases a speaker could say next."
     }
   };
+
+  if (PIPELINE_ACTIVE) {
+    // Single call drives a two-stage chain (motion -> FLUX). The model fills BOTH fields;
+    // each is fanned out to its own output by the routing primitive (action.outputId). How
+    // to WRITE each field lives in the ACTIVE OUTPUT PROMPT GUIDE, not here.
+    return {
+      motionPrompt: {
+        type: "string",
+        description:
+          `The MOTION-stage prompt (upstream ${MOTION_STAGE ?? "motion"} model): it MOVES the world and its frames feed FLUX. Follow the motionPrompt rules in the ACTIVE OUTPUT PROMPT GUIDE.`
+      },
+      lookPrompt: {
+        type: "string",
+        description:
+          "The LOOK-stage prompt (downstream FLUX): one composed, frozen frame of the SAME subject as motionPrompt. Follow the lookPrompt rules in the ACTIVE OUTPUT PROMPT GUIDE."
+      },
+      ...shared
+    };
+  }
 
   if (VIDEO_OUTPUT_PROVIDER === "ltx") {
     // LTX is a FLUX twin on the SAME decision stream: identical generic `prompt`
