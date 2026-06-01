@@ -137,6 +137,19 @@ export function buildSourceAvailableEvent(
 }
 
 export function outputProviderHandlesAction(provider: CueOutputProvider, action: Action): boolean {
+  if (!providerMatchesOutputId(provider, action.outputId)) return false;
   if (!provider.actions) return true;
   return Object.prototype.hasOwnProperty.call(provider.actions, action.type);
+}
+
+/**
+ * When an action targets a specific outputId, only a provider that declares (owns)
+ * that output may handle it. Providers that declare no static outputs can never be a
+ * routing target, so they fall back to the action-type check (back-compat). Untargeted
+ * actions match every provider.
+ */
+function providerMatchesOutputId(provider: CueOutputProvider, outputId: string | undefined): boolean {
+  if (!outputId) return true;
+  if (!provider.outputs || provider.outputs.length === 0) return true;
+  return provider.outputs.some((output) => output.id === outputId);
 }

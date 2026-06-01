@@ -176,6 +176,99 @@ test("outputProviderHandlesAction respects provider action maps", () => {
   );
 });
 
+test("outputProviderHandlesAction targets the owning provider when an action carries outputId", () => {
+  const motion: CueOutputProvider = {
+    provider: "motion",
+    outputs: [{ id: "etherea_motion", kind: "video" }],
+    actions: { "video.scene.create": {} }
+  };
+  const look: CueOutputProvider = {
+    provider: "look",
+    outputs: [{ id: "etherea_look", kind: "video" }],
+    actions: { "video.scene.create": {} }
+  };
+
+  // A targeted action reaches only the provider that owns the output id...
+  assert.equal(
+    outputProviderHandlesAction(look, { type: "video.scene.create", outputId: "etherea_look" }),
+    true
+  );
+  assert.equal(
+    outputProviderHandlesAction(motion, { type: "video.scene.create", outputId: "etherea_look" }),
+    false
+  );
+
+  // ...and the action type still has to match the owner's action map.
+  assert.equal(
+    outputProviderHandlesAction(look, { type: "video.cache_flush", outputId: "etherea_look" }),
+    false
+  );
+});
+
+test("outputProviderHandlesAction ignores outputId routing for providers that declare no outputs", () => {
+  // Back-compat: a provider that never declares static outputs cannot be a routing
+  // target, so a targeted action falls back to the action-type check only.
+  const provider: CueOutputProvider = {
+    provider: "dynamic",
+    actions: { "video.scene.create": {} }
+  };
+  assert.equal(
+    outputProviderHandlesAction(provider, { type: "video.scene.create", outputId: "etherea_look" }),
+    true
+  );
+});
+
+test("emitActions routes outputId-tagged actions only to the owning provider", async () => {
+  const motionHandled: string[] = [];
+  const lookHandled: string[] = [];
+  const motion: CueOutputProvider = {
+    provider: "motion",
+    outputs: [{ id: "etherea_motion", kind: "video" }],
+    actions: { "video.scene.create": {} },
+    handleAction(action) {
+      motionHandled.push(String((action.payload as { prompt?: string } | undefined)?.prompt));
+    }
+  };
+  const look: CueOutputProvider = {
+    provider: "look",
+    outputs: [{ id: "etherea_look", kind: "video" }],
+    actions: { "video.scene.create": {} },
+    handleAction(action) {
+      lookHandled.push(String((action.payload as { prompt?: string } | undefined)?.prompt));
+    }
+  };
+  const runtime = new CueOutputProviderRuntime({ outputProviders: [motion, look] });
+
+  const observation = transcriptObservation("storm rolls in", { timestamp: 1 });
+  await runtime.emitActions(
+    "demo",
+    {
+      sessionId: "demo",
+      observation,
+      cues: [],
+      heartbeats: [],
+      hooks: [],
+      events: [],
+      toolCalls: [],
+      toolResults: [
+        {
+          tool: "video.create_scene",
+          callId: "call-1",
+          status: "ok",
+          actions: [
+            { type: "video.scene.create", outputId: "etherea_motion", payload: { prompt: "clouds churn and roll" } },
+            { type: "video.scene.create", outputId: "etherea_look", payload: { prompt: "a frozen storm-lit sky" } }
+          ]
+        }
+      ]
+    },
+    "http"
+  );
+
+  assert.deepEqual(motionHandled, ["clouds churn and roll"]);
+  assert.deepEqual(lookHandled, ["a frozen storm-lit sky"]);
+});
+
 function resultWithActions(actionTypes: string[]): HarnessResult {
   const observation = transcriptObservation("make it blue", { timestamp: 1 });
   return {

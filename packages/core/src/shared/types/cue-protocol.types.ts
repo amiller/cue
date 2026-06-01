@@ -106,6 +106,12 @@ export interface ToolEligibility {
 export interface Action {
   type: string;
   payload?: JsonValue;
+  /**
+   * Optional target output id. When set, the action is routed only to the output
+   * provider that owns an output with this id (see outputProviderHandlesAction).
+   * When absent, the action broadcasts to every provider that handles its type.
+   */
+  outputId?: string;
   [key: string]: JsonValue | undefined;
 }
 
