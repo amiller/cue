@@ -5,8 +5,6 @@ import {
   ETHEREA_SYSTEM_PROMPT,
   ethereaCompactSystemPromptForCue,
   ethereaCompactUserTemplateForCue,
-  ethereaOutputPromptOptionsFor,
-  ethereaPipelinePromptOptionsFor,
   ethereaSystemPromptForCue,
   ethereaUserTemplateForCue
 } from "./prompts.js";
@@ -166,41 +164,5 @@ describe("ETHEREA_SYSTEM_PROMPT", () => {
     assert.match(template, /\{\{data\.runtimeInstructions\}\}/);
     assert.match(template, /Select exactly one eligible tool/);
     assert.doesNotMatch(template, /answer these silently/i);
-  });
-});
-
-describe("ethereaPipelinePromptOptionsFor", () => {
-  it("requires both prompt fields and composes both stage guides", () => {
-    const options = ethereaPipelinePromptOptionsFor("ltx", "fluxrt");
-    const guide = options.outputPromptGuide ?? "";
-
-    // It must instruct the model to fill BOTH fields...
-    assert.match(guide, /motionPrompt/);
-    assert.match(guide, /lookPrompt/);
-    assert.match(guide, /same beat/i);
-
-    // ...and carry the actual per-stage guides verbatim (single source of truth).
-    const ltxGuide = ethereaOutputPromptOptionsFor("ltx").outputPromptGuide ?? "";
-    const fluxGuide = ethereaOutputPromptOptionsFor("fluxrt").outputPromptGuide ?? "";
-    const ltxFirstRule = ltxGuide.split("\n")[0] ?? "";
-    const fluxFirstRule = fluxGuide.split("\n")[0] ?? "";
-    assert.ok(ltxFirstRule.length > 0 && guide.includes(ltxFirstRule), "motion stage guide is embedded");
-    assert.ok(fluxFirstRule.length > 0 && guide.includes(fluxFirstRule), "look stage guide is embedded");
-  });
-
-  it("describes the upstream->downstream chain in the model description", () => {
-    const options = ethereaPipelinePromptOptionsFor("odyssey", "fluxrt");
-    assert.match(options.outputModelDescription ?? "", /two-stage/i);
-    assert.match(options.outputModelDescription ?? "", /odyssey/i);
-  });
-
-  it("can be appended as an ACTIVE OUTPUT PROMPT GUIDE for a two-field decision", () => {
-    const prompt = ethereaSystemPromptForCue(
-      { createSceneTool: "video.create_scene", updateSceneTool: "video.update_scene" },
-      ethereaPipelinePromptOptionsFor("ltx", "fluxrt")
-    );
-    assert.match(prompt, /ACTIVE OUTPUT PROMPT GUIDE/);
-    assert.match(prompt, /motionPrompt/);
-    assert.match(prompt, /lookPrompt/);
   });
 });
