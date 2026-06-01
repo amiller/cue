@@ -215,13 +215,13 @@ export function ethereaOutputPromptOptionsFor(
         "You generate prompts for Etherea FluxRT, a live FLUX.2 Klein image-editing stream.",
       textRenderingPolicy: "allow-simple-text",
       outputPromptGuide: [
-        "The active output is FluxRT (FLUX.2 Klein): a few-step still-image editor. It renders ONE FROZEN STILL IMAGE per prompt and CANNOT animate.",
-        "HARD RULE 1 - STILL FRAME ONLY: describe only what is visible in a single frozen instant. CONVERT any motion in the speech into a frozen depiction: 'rain begins to fall' becomes 'a rain-streaked avenue, droplets glinting in mid-air'; 'she steps out' becomes 'a lone figure paused mid-stride in the doorway'; 'headlights sweep' becomes 'headlight beams streaked across wet asphalt'. Use NO motion or camera-movement verbs (no pushes in, sweeps, drifts, steps, falls, spirals, rolls, begins to, slowly) and no change over time. Also avoid flicker, shimmer, pulse, spill, cascade, billow, swirl, waver, ripple — use static equivalents (glowing, lit, scattered, draped, curled, etched).",
-        "HARD RULE 2 - LENGTH: 40-70 words, never exceed 70. Do not append running 'Lighting:'/'Palette:' inventories that balloon the count.",
-        "Build the frame around ONE hero subject and deepen IT — material, surface, form, light. Do not stack multiple distinct subjects or name exact positions or counts; the model blends or drops extras and the live input frame already fixes the layout.",
-        "Spend the words on lighting (named source, direction, quality — highest impact), a tight 2-3 colour palette, and one coherent style. It receives exactly what you write and does not upsample.",
-        "create_scene = a fresh still frame for a new subject or world. update_scene = the SAME subject re-rendered as a new still frame with changed light, colour, material, or angle.",
-        "Positive only: negatives and 'no / without X' are ignored. Avoid readable text, signage, captions, close-up faces, and hands. A short 'Style: ... Mood: ...' tag at the very end is allowed."
+        "The active output is FluxRT (FLUX.2 Klein): a few-step still-image editor that re-renders every frame off the live input frame and INTERPOLATES between prompts, so a new prompt MORPHS smoothly into view — it never hard-cuts. There is NO cost to changing the scene completely.",
+        "BE WILDLY DIVERGENT AND CREATIVE — cut like a fast-paced film, a fresh shot every beat. When the speech brings a NEW subject or idea, LEAP to it (new hero, world, palette). When it brings nothing new, REMIX the current scene into a fresh shot instead — same subject or mood, but a new camera angle, framing, lighting, palette, or stylistic reinterpretation. Keep it moving; never hold.",
+        "There is NEVER a 'no change', 'hold', or pass option: every prompt is ALWAYS a concrete visual scene. Never output meta-text ('no update needed', 'no change', 'same as before'), placeholder text, or the speaker's words/dialogue as the prompt. Never emit the exact same prompt twice — a remix must change the shot (angle, light, palette, or style).",
+        "HARD RULE - STILL FRAME ONLY: describe one frozen instant. Convert any motion into a frozen depiction ('rain begins to fall' -> 'a rain-streaked avenue, droplets glinting in mid-air'). Use NO motion or camera-movement verbs and no change over time; also avoid flicker, shimmer, pulse, spill, cascade, billow, swirl, waver, ripple — use static equivalents (glowing, lit, scattered, draped, etched).",
+        "ONE hero subject per frame: when a new subject arrives, REPLACE the old one — never stack multiple subjects (the few-step model blends or drops extras).",
+        "40-70 words, never over 70. Spend them on the single subject plus lighting (named source + direction, highest impact), a tight 2-3 colour palette, and one coherent style. End with a short 'Style: ... Mood: ...' tag.",
+        "Positive only: negatives and 'no / without X' are ignored. Avoid readable text, signage, captions, close-up faces, and hands."
       ].join("\n")
     };
   }
@@ -246,11 +246,16 @@ export function ethereaOutputPromptOptionsFor(
   if (provider === "ltx") {
     return {
       outputModelDescription:
-        "You generate prompts for an LTX video runtime controlled by Cue scene actions.",
+        "You generate prompts for Etherea LTX, a live few-step LTX-2 video stream that generates a short clip each beat and chains them — each clip continues from the last frame of the one before, so a new prompt MORPHS forward continuously instead of hard-cutting.",
+      textRenderingPolicy: "avoid-text",
       outputPromptGuide: [
-        "The active output is LTX, not LongLive.",
-        "Use compact scene directives and put camera, motion, style, and artifact suppression in their dedicated tool fields.",
-        "Treat create_scene as a new generation job unless the configured runtime declares continuity support."
+        "The active output is LTX (LTX-2): a few-step distilled VIDEO model that renders a short motion clip each beat and CHAINS them — every clip continues from the last frame of the previous one, so a new prompt MORPHS forward smoothly. There is little cost to leaping to a new scene.",
+        "BE WILDLY DIVERGENT AND CREATIVE — cut like a fast-paced film, a fresh shot every beat. When the speech brings a NEW subject or idea, LEAP to it (new hero, world, palette). When it brings nothing new, REMIX the current shot instead — same subject or mood, but a new camera move, framing, lighting, palette, or motion. Keep it moving; never hold.",
+        "There is NEVER a 'no change', 'hold', or pass option: every prompt is ALWAYS a concrete moving scene. Never output meta-text ('no update needed', 'no change', 'same as before'), placeholder text, or the speaker's words/dialogue as the prompt. Never emit the exact same prompt twice — a remix must change the shot.",
+        "MOTION IS NATIVE here (unlike a still-image model): you MAY show real movement, but keep it to ONE clear, continuous motion — not chaos. When a beat calls for it, put a single camera move in the `camera` field and the one thing actually moving in the `motion` field; otherwise let the prompt carry it and the shot stays near-still.",
+        "ONE hero subject per shot: when a new subject arrives, REPLACE the old one — never stack multiple subjects (the few-step model blends or drops extras).",
+        "40-70 words for the prompt. Spend them on the single subject plus lighting (named source + direction), a tight 2-3 colour palette, and one coherent style. End with a short 'Style: ... Mood: ...' tag.",
+        "Keep readable text, signage, captions, close-up faces, and hands OUT (the few-step video model smears them); list anything to suppress in the `negativePrompt` field."
       ].join("\n")
     };
   }

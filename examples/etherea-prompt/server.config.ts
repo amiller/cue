@@ -354,7 +354,7 @@ function resolveVideoOutputProvider(): "longlive" | "ltx" | "fluxrt" | "odyssey"
   )
     .trim()
     .toLowerCase();
-  if (raw === "ltx") return "ltx";
+  if (["ltx", "ltx2", "ltx-2", "ltxv"].includes(raw)) return "ltx";
   if (["fluxrt", "flux", "flux2-klein", "flux-2-klein"].includes(raw)) return "fluxrt";
   if (["odyssey", "odyssey-2", "odyssey2", "odyssey-2-max"].includes(raw)) return "odyssey";
   return "longlive";
@@ -901,31 +901,32 @@ function videoPromptToolProperties(): Record<string, JsonObject> {
   };
 
   if (VIDEO_OUTPUT_PROVIDER === "ltx") {
+    // LTX is a FLUX twin on the SAME decision stream: identical generic `prompt`
+    // (so FLUX<->LTX swaps with zero change to the stream) + the divergent/morphing
+    // director guide. Its one edge over FLUX is real native motion, exposed as
+    // OPTIONAL camera/motion the model MAY fill when a beat calls for it (LTX honors
+    // them; FLUX would ignore them). negativePrompt is a real LTX lever (true
+    // diffusion guidance), unlike FLUX which is positive-only.
     return {
       prompt: {
         type: "string",
         description:
-          "Compact LTX scene directive, 25-60 words. Describe one subject in one setting with concrete visual details. Preserve 2-4 central source anchors when they carry the scene. Do not put camera, motion, style, or negative instructions here when those belong in dedicated fields."
+          "The video prompt for the active output model. Follow the ACTIVE OUTPUT PROMPT GUIDE in the system prompt for the required length, motion, and create_scene-vs-update_scene shape — do not assume a fixed format."
       },
       camera: {
         type: "string",
         description:
-          "Camera direction such as locked tripod, slow push-in, gentle orbit, close establishing shot, or wide static composition."
+          "Optional. A camera move when the beat calls for one: slow push-in, gentle orbit, drifting handheld, locked wide. Leave empty to let motion emerge from the prompt."
       },
       motion: {
         type: "string",
         description:
-          "Specific subject or environmental motion. Prefer slow, stable, visible motion over fast or chaotic action."
-      },
-      style: {
-        type: "string",
-        description:
-          "Visual style, lighting, lens, texture, and palette. Keep it concrete and inspectable."
+          "Optional. The single thing actually moving in the shot: 'embers drift upward', 'hair lifts in the wind'. Prefer one clear continuous motion. Leave empty for a near-still shot."
       },
       negativePrompt: {
         type: "string",
         description:
-          "Optional comma-separated artifacts to suppress, such as text, letters, hands, fingers, distorted faces, blur, jitter, low detail."
+          "Optional comma-separated artifacts to suppress, such as text, letters, hands, fingers, distorted faces, blur, jitter."
       },
       ...shared
     };
@@ -954,9 +955,14 @@ function optionalVideoPromptField(
 
 function sanitizePromptForActiveOutput(value: unknown): string {
   const raw = typeof value === "string" ? value : "";
-  if (VIDEO_OUTPUT_PROVIDER === "fluxrt" || VIDEO_OUTPUT_PROVIDER === "odyssey") {
-    // Light touch only: Odyssey is a motion/world model, so do NOT run the LongLive
-    // text-avoidance rewrites that would mangle motion verbs.
+  if (
+    VIDEO_OUTPUT_PROVIDER === "fluxrt" ||
+    VIDEO_OUTPUT_PROVIDER === "odyssey" ||
+    VIDEO_OUTPUT_PROVIDER === "ltx"
+  ) {
+    // Light touch only: Odyssey and LTX are motion/video models, so do NOT run the
+    // LongLive text-avoidance rewrites that would mangle motion verbs. (LTX also
+    // takes a real negativePrompt field, so it never needs the prose workarounds.)
     return raw.replace(/\s+/g, " ").trim();
   }
   return sanitizeVideoPrompt(raw);

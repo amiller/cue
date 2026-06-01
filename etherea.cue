@@ -387,7 +387,7 @@
         "Same-world refreshes should be selective: threshold objects, sensory material details, reveals, transformations, reversals, resolution shifts, or embodied visual details. Do not act on every vivid line.",
         "After acting, pass until the transcript adds a meaningfully new beat; do not keep polishing the same anchor.",
         "In dense abstract speech, wait longer between prompt updates unless a distinct material anchor arrives. Stories may update closer together only when a new object, place, reveal, transformation, or resolution changes the camera target.",
-        "When acting, keep the 1-2 most central source words verbatim as the scene's anchor and carry them across updates; if you use a synonym or symbol, keep the original source word too. How much detail to add, and whether to describe a still frame or motion, is set by the ACTIVE OUTPUT PROMPT GUIDE for the current output model.",
+        "When acting, ground the scene in the most central source word(s) from the latest speech. Whether to carry an anchor across beats (continuity) or leap to a fresh subject (divergence), and whether to describe a still frame or motion, is governed by the ACTIVE OUTPUT PROMPT GUIDE for the current output model.",
         "Use video.create_scene for the first prompt, explicit reset/switch/show requests, hard cuts, or a fundamentally different focal world. Use video.update_scene for same-world refreshes, refinement, release, unlocks, freedom beats, recognition, or resolution."
       ],
       "driftDirective": [
