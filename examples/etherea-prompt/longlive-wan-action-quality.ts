@@ -41,8 +41,6 @@ export function createLongLiveWanActionQualityContract(options: {
       promptWordCountRule(45, 130, 60, 110),
       expectedBeatAnchorRule(options.expectations ?? []),
       sourceGroundingRule(),
-      cameraDirectionRule(),
-      lightingPaletteRule(),
       subtleMotionRule(),
       singleSceneRule(),
       visualSpecificityRule(),
@@ -263,48 +261,6 @@ function negativeInstructionRule(): ActionQualityRule {
         detail: risky
           ? "prompt contains avoidance-style video instruction language"
           : "no avoidance-style video instruction language"
-      };
-    }
-  };
-}
-
-function cameraDirectionRule(): ActionQualityRule {
-  return {
-    id: "camera_direction",
-    label: "Camera direction",
-    required: true,
-    evaluate({ payload }) {
-      const prompt = promptText(payload).toLowerCase();
-      const passed =
-        /\bcamera\b/.test(prompt) ||
-        /\b(close|wide|low|high)[-\s]?(shot|angle|view)\b/.test(prompt) ||
-        /\b(push|pull|pan|orbit|track|glide|hold|drift)s?\b/.test(prompt);
-      return {
-        passed,
-        detail: passed ? "camera language is present" : "missing camera direction"
-      };
-    }
-  };
-}
-
-function lightingPaletteRule(): ActionQualityRule {
-  return {
-    id: "lighting_palette",
-    label: "Lighting and palette",
-    required: true,
-    evaluate({ payload }) {
-      const prompt = promptText(payload).toLowerCase();
-      const hasLighting =
-        /\b(light|lighting|glow|glowing|luminous|radiant|shadow|shadows|lit|moonlit|sunlit|dim|dark|darkness|unlit|backlit|silhouette|silhouetted|gleam|gleaming|flicker|flickering|opalescent)\b/.test(
-          prompt
-        ) || /\b(projected|projection|beam|silvered|golden|gold)\b/.test(prompt);
-      const hasPalette = /\b(palette|color|colour|amber|gold|blue|gray|grey|violet|indigo|silver|charcoal|umber|slate)\b/.test(
-        prompt
-      );
-      return {
-        passed: hasLighting && hasPalette,
-        score: Number(hasLighting) * 0.5 + Number(hasPalette) * 0.5,
-        detail: `lighting=${hasLighting} palette=${hasPalette}`
       };
     }
   };

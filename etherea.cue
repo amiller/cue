@@ -370,7 +370,7 @@
     "patchEndpoint": "/sessions/:sessionId/runtime",
     "defaults": {
       "defaultPrompt": "A slow, intimate time-lapse of spring awakening — begin in the cold stillness of late winter earth, where the ground is dark and damp and sleeping, and then feel the first imperceptible stirring beneath the surface, the pale green tips of crocus shoots pressing upward through half-frozen soil like small fists of faith. Follow the unfolding in exquisite detail: the way a snowdrop's single white bell bows its head as if praying itself into existence, the paper-thin petals still creased with the memory of being tightly wound inside the bud, veined with the faintest green like a map of rivers seen from impossible height.",
-      "temperature": 0.1,
+      "temperature": 0.6,
       "maxCompletionTokens": 400,
       "transcriptWindowSeconds": 75,
       "transcriptMaxSegments": 8,

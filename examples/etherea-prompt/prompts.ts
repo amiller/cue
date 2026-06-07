@@ -43,9 +43,9 @@ Describe ONE subject in ONE setting. That's it.
 
 - **Subject**: One clear focal point. A gorilla. A candle. A cityscape. Not three things transforming into each other.
 - **Motion**: Subtle, natural motion. Breathing, swaying, drifting, flickering. The scene should feel alive without being chaotic.
-- **Camera**: Include camera direction. "Camera holds still", "slow orbit", "gentle push-in".
-- **Lighting**: Every prompt must specify a light source or lighting condition. "Golden hour", "warm rim light", "moonlit", "firelit".
-- **Palette**: Every prompt must name 2-3 colors. "Cool charcoal and amber", "muted sage and cream".
+- **Camera**: Include camera direction when it shapes the shot. "Camera holds still", "slow orbit", "gentle push-in".
+- **Lighting**: Use a clear light source when it carries the image. "Golden hour", "warm rim light", "moonlit", "firelit".
+- **Palette**: Name colors when they define the mood; do not force a fixed count onto every prompt. "Cool charcoal and amber", "muted sage and cream".
 
 Transformation is allowed but never required. "A gorilla sitting in morning mist" is a complete prompt. You do not need to make things dissolve, morph, or become other things.
 
@@ -168,7 +168,7 @@ ${ETHEREA_TEXT_AVOIDANCE_RULES}
 
 ${ETHEREA_COMMON_LIMITATIONS}`;
 
-export const ETHEREA_USER_TEMPLATE = `Your recent prompts (for context — ignore these entirely if you decide to reset):
+export const ETHEREA_USER_TEMPLATE = `Recent scene keywords — your memory of what you have shown, as concepts only (NOT prose to copy). Use them to keep continuity or to deliberately diverge; write each new prompt fresh, never by reusing earlier wording:
 
 {recent_prompts}
 
@@ -220,7 +220,7 @@ export function ethereaOutputPromptOptionsFor(
         "There is NEVER a 'no change', 'hold', or pass option: every prompt is ALWAYS a concrete visual scene. Never output meta-text ('no update needed', 'no change', 'same as before'), placeholder text, or the speaker's words/dialogue as the prompt. Never emit the exact same prompt twice — a remix must change the shot (angle, light, palette, or style).",
         "MOTION IS WELCOME, but keep it to ONE slow, clear, continuous motion — a drift, sway, unfurl, slow rotate, gentle ripple, or a single soft camera move (slow push-in, gentle orbit). Lead with the subject and its look, then name the ONE thing that moves. The few-step model SMEARS fast or chaotic action: no frantic or simultaneous motions, and avoid jitter, strobe, and flicker — keep it calm and legible.",
         "ONE hero subject per frame: when a new subject arrives, REPLACE the old one — never stack multiple subjects (the few-step model blends or drops extras).",
-        "40-70 words, never over 70. Spend them on the single subject plus lighting (named source + direction, highest impact), a tight 2-3 colour palette, one coherent style, and the single motion. End with a short 'Style: ... Motion: ... Mood: ...' tag.",
+        "40-70 words, never over 70. Spend them on the single subject plus lighting (named source + direction, highest impact), a tight 2-3 colour palette, one coherent style, and the single motion. Write it as one flowing description — do NOT append a 'Style:/Motion:/Mood:' label tag or any trailing tag block; fold style and mood into the prose itself.",
         "Positive only: negatives and 'no / without X' are ignored. Avoid readable text, signage, captions, close-up faces, and hands."
       ].join("\n")
     };
@@ -254,7 +254,7 @@ export function ethereaOutputPromptOptionsFor(
         "There is NEVER a 'no change', 'hold', or pass option: every prompt is ALWAYS a concrete moving scene. Never output meta-text ('no update needed', 'no change', 'same as before'), placeholder text, or the speaker's words/dialogue as the prompt. Never emit the exact same prompt twice — a remix must change the shot.",
         "MOTION IS NATIVE here (unlike a still-image model): you MAY show real movement, but keep it to ONE clear, continuous motion — not chaos. When a beat calls for it, put a single camera move in the `camera` field and the one thing actually moving in the `motion` field; otherwise let the prompt carry it and the shot stays near-still.",
         "ONE hero subject per shot: when a new subject arrives, REPLACE the old one — never stack multiple subjects (the few-step model blends or drops extras).",
-        "40-70 words for the prompt. Spend them on the single subject plus lighting (named source + direction), a tight 2-3 colour palette, and one coherent style. End with a short 'Style: ... Mood: ...' tag.",
+        "40-70 words for the prompt. Spend them on the single subject plus lighting (named source + direction), a tight 2-3 colour palette, and one coherent style, as one flowing description — do NOT append a 'Style:/Mood:' label tag or any trailing tag block; fold style and mood into the prose itself.",
         "Keep readable text, signage, captions, close-up faces, and hands OUT (the few-step video model smears them); list anything to suppress in the `negativePrompt` field."
       ].join("\n")
     };
@@ -422,7 +422,7 @@ export function ethereaUserTemplateForCue(): string {
 }
 
 export function ethereaCompactUserTemplateForCue(): string {
-  return `Recent prompts:
+  return `Recent scene keywords (your memory — concepts, not prose to copy):
 
 {{data.recentPrompts}}
 

@@ -44,6 +44,11 @@ import {
   ethereaSystemPromptForCue,
   ethereaUserTemplateForCue
 } from "./prompts.js";
+import {
+  deriveKeywordsFromPrompt,
+  formatSceneKeywordMemory,
+  keywordsFromArguments
+} from "./scene-keyword-memory.js";
 
 const CREATE_SCENE_TOOL_NAME = "video.create_scene";
 const UPDATE_SCENE_TOOL_NAME = "video.update_scene";
@@ -58,7 +63,7 @@ const CACHE_FLUSH_ENABLED = manifestProgramToolNames().includes(CACHE_FLUSH_TOOL
 const HEADLINE_TOOL_ENABLED = process.env.CUE_HEADLINE_TOOL_ENABLED === "true";
 const PASS_TOOL_ENABLED = process.env.CUE_PASS_TOOL_ENABLED !== "false";
 const CONSECUTIVE_PASS_LIMIT = 3;
-const CONSECUTIVE_UPDATE_SCENE_LIMIT = 8;
+const CONSECUTIVE_UPDATE_SCENE_LIMIT = 3;
 const PROMPT_TOOL_NAMES = CACHE_FLUSH_ENABLED
   ? [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME, CACHE_FLUSH_TOOL_NAME]
   : [CREATE_SCENE_TOOL_NAME, UPDATE_SCENE_TOOL_NAME];
@@ -606,12 +611,12 @@ function realtimeVideoPromptTool(options: {
           reason: "create a scene before using continuity updates"
         };
       }
-      // Odyssey persists its own world, so a long run of update deltas is correct — do not
-      // force a create_scene (a visible reset) after a streak. FLUX caps the streak so a
-      // sticky still frame gets hard-refreshed.
+      // Every output (Odyssey included) caps its consecutive update_scene streak so a sticky
+      // world gets a hard create_scene refresh after a short run. Odyssey can still opt out of
+      // the cap via CUE_ODYSSEY_UPDATE_LIMIT, but now defaults to the shared limit.
       const consecutiveUpdateLimit =
         VIDEO_OUTPUT_PROVIDER === "odyssey"
-          ? Number(process.env.CUE_ODYSSEY_UPDATE_LIMIT ?? 1000)
+          ? Number(process.env.CUE_ODYSSEY_UPDATE_LIMIT ?? CONSECUTIVE_UPDATE_SCENE_LIMIT)
           : CONSECUTIVE_UPDATE_SCENE_LIMIT;
       if (
         options.name === UPDATE_SCENE_TOOL_NAME &&
@@ -1625,26 +1630,19 @@ function renderRecentPrompts(
     .filter((decision) => typeof decision.call.arguments.prompt === "string")
     .reverse();
 
-  const prompts = promptDecisions.map((decision, index) => ({
-    prompt: String(decision.call.arguments.prompt),
-    age: promptAge(decision.timestamp, now, index === 0)
+  // Memory shows recent CONCEPTS (keywords), not copyable prose — preserves continuity while
+  // removing the in-context prose exemplar that drives near-verbatim repetition.
+  const entries = promptDecisions.map((decision, index) => ({
+    age: promptAge(decision.timestamp, now, index === 0),
+    keywords: keywordsFromArguments(decision.call.arguments, String(decision.call.arguments.prompt)),
+    tool: decision.call.tool.includes("create") ? "create_scene" : "update_scene"
   }));
 
-  if (
-    prompts.length === 0 ||
-    (prompts.length < profile.priorPromptCount &&
-      !prompts.some((entry) => entry.prompt === ETHEREA_DEFAULT_PROMPT))
-  ) {
-    prompts.push({
-      prompt: ETHEREA_DEFAULT_PROMPT,
-      age: prompts.length === 0 ? "current" : "session default"
-    });
+  if (entries.length === 0) {
+    entries.push({ age: "session default", keywords: deriveKeywordsFromPrompt(ETHEREA_DEFAULT_PROMPT), tool: "create_scene" });
   }
 
-  return prompts
-    .slice(0, profile.priorPromptCount)
-    .map((entry) => `<prior_prompt age="${entry.age}">\n${entry.prompt}\n</prior_prompt>`)
-    .join("\n");
+  return formatSceneKeywordMemory(entries.slice(0, profile.priorPromptCount));
 }
 
 function renderCompactRecentPrompts(context: PromptSourceContext | ToolContext): string {
@@ -1653,10 +1651,8 @@ function renderCompactRecentPrompts(context: PromptSourceContext | ToolContext):
   if (!latest || typeof prompt !== "string" || !prompt.trim()) {
     return "[CURRENT SCENE]\nNo scene prompt has been created yet.";
   }
-  return [
-    "[CURRENT SCENE PROMPT]",
-    truncateForCompactPrompt(prompt.trim(), 420)
-  ].join("\n");
+  const keywords = keywordsFromArguments(latest.call.arguments, prompt);
+  return ["[CURRENT SCENE KEYWORDS]", keywords.join(", ")].join("\n");
 }
 
 function renderCompactRuntimePolicy(profile: EthereaRuntimeProfile): string {
@@ -1671,11 +1667,6 @@ function renderCompactRuntimePolicy(profile: EthereaRuntimeProfile): string {
     "Vary the opening words of every prompt: never reuse a fixed template. Open each prompt differently so consecutive prompts do not share the same first words. Keep the source anchors, but change the framing and phrasing.",
     "Write each prompt exactly as the ACTIVE OUTPUT PROMPT GUIDE specifies for the current output model — its length, whether it is a still frame or motion, and the create_scene-vs-update_scene shape."
   ].join("\n");
-}
-
-function truncateForCompactPrompt(value: string, maxChars: number): string {
-  if (value.length <= maxChars) return value;
-  return `${value.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
 }
 
 function renderPromptState(context: PromptSourceContext | ToolContext): string {
