@@ -72,7 +72,6 @@ The model excels at:
 - Varied palettes: cool silver/indigo, warm copper/amber, muted earth tones
 
 The model struggles with:
-- Close-up faces (use silhouettes, masks, or distance instead)
 - Text, letters, writing (describe visual form: "brushstrokes" or "abstract marks", not words or script)
 - Fast/chaotic motion (produces jitter)
 - Multiple competing subjects in one frame
@@ -154,7 +153,6 @@ const ETHEREA_SIMPLE_TEXT_RULES = `## TEXT RENDERING POLICY
 
 const ETHEREA_COMMON_LIMITATIONS = `## MODEL LIMITATIONS (applies to all versions)
 
-- No close-up faces — use silhouettes, turned heads, masks, or distance.
 - No realistic hands with visible fingers — use shadows, gloves, gestural marks, or evidence of hands (wet ink, a turned page).
 - Avoid fast or chaotic motion — produces jitter and artifacts.
 - Never use negative instructions ("no X", "without Y") — describe what TO show.`;
@@ -219,7 +217,7 @@ export function ethereaOutputPromptOptionsFor(
         "MOTION IS WELCOME, but keep it to ONE slow, clear, continuous motion — a drift, sway, unfurl, slow rotate, gentle ripple, or a single soft camera move (slow push-in, gentle orbit). Lead with the subject and its look, then name the ONE thing that moves. The few-step model SMEARS fast or chaotic action: no frantic or simultaneous motions, and avoid jitter, strobe, and flicker — keep it calm and legible.",
         "ONE hero subject per frame: when a new subject arrives, REPLACE the old one — never stack multiple subjects (the few-step model blends or drops extras).",
         "40-70 words, never over 70. Spend them on the single subject plus lighting (named source + direction, highest impact), a tight 2-3 colour palette, one coherent style, and the single motion. Write it as one flowing description — do NOT append a 'Style:/Motion:/Mood:' label tag or any trailing tag block; fold style and mood into the prose itself.",
-        "Positive only: negatives and 'no / without X' are ignored. Avoid readable text, signage, captions, close-up faces, and hands."
+        "Positive only: negatives and 'no / without X' are ignored. Avoid readable text, signage, captions, and hands."
       ].join("\n")
     };
   }
@@ -236,7 +234,7 @@ export function ethereaOutputPromptOptionsFor(
         "On update_scene do NOT restate the setting, palette, camera, subject, or anything already on screen — the running world already holds them, and restating re-anchors it and causes a visible jump. Only occasionally (every few updates) add a 3-4 word re-anchor like 'keep the figure, violet palette'.",
         "Motion is the point: present-tense action, one subject and one action (and at most one camera move) per delta.",
         "Positive only: there is no negative prompt — to remove something, command the clean replacement ('clear the fog', 'warm the key light'), never 'no X'.",
-        "Stay in-distribution for stability: one clear subject, calm legible scenes. Avoid dense crowds, many actors, frantic motion, exotic mashups, readable text, close-up faces, and hands."
+        "Stay in-distribution for stability: one clear subject, calm legible scenes. Avoid dense crowds, many actors, frantic motion, exotic mashups, readable text, and hands."
       ].join("\n")
     };
   }
@@ -254,7 +252,7 @@ export function ethereaOutputPromptOptionsFor(
         "MOTION IS NATIVE here (unlike a still-image model): you MAY show real movement, but keep it to ONE clear, continuous motion — not chaos. When a beat calls for it, put a single camera move in the `camera` field and the one thing actually moving in the `motion` field; otherwise let the prompt carry it and the shot stays near-still.",
         "ONE hero subject per shot: when a new subject arrives, REPLACE the old one — never stack multiple subjects (the few-step model blends or drops extras).",
         "40-70 words for the prompt. Spend them on the single subject plus lighting (named source + direction), a tight 2-3 colour palette, and one coherent style, as one flowing description — do NOT append a 'Style:/Mood:' label tag or any trailing tag block; fold style and mood into the prose itself.",
-        "Keep readable text, signage, captions, close-up faces, and hands OUT (the few-step video model smears them); list anything to suppress in the `negativePrompt` field."
+        "Keep readable text, signage, captions, and hands OUT (the few-step video model smears them); list anything to suppress in the `negativePrompt` field."
       ].join("\n")
     };
   }
