@@ -1,0 +1,13 @@
+Okay, uh, thanks everyone for coming. Let me just get this slide up. There we go.
+
+So the problem we kept running into is that maps are static. You look at a map, it tells you where things are, but it doesn't tell you where things are going. We wanted to build something that feels alive.
+
+Let me show you what I mean. Imagine a city at rush hour. Now imagine you could see the flow of every bus, every train, every bike, as rivers of light moving through the streets. That is the core idea.
+
+Under the hood, we're streaming millions of position updates a second. The hard part, honestly, was not the data, it was making it legible. A wall of dots is useless. So we render it as flow, as current, as pressure building at the intersections.
+
+Um, where was I. Right. The architecture. We have three layers: ingestion, the simulation, and the render. I'll skip the ingestion part, it's boring, it's just queues.
+
+The interesting layer is the simulation. We treat the whole city as a fluid. Congestion becomes viscosity. A closed road becomes a dam. And when the dam breaks, you can watch the pressure release downstream in real time.
+
+So, the takeaway. The takeaway is that data wants to move, and if you let it move, people understand it instantly. Thanks. I think we have a few minutes for questions.
