@@ -35,9 +35,16 @@ test("worklist carries the rubric instruction and the content to judge", () => {
   const beauty = items.find((i) => i.probeId === "beauty_judge");
   assert.ok(beauty);
   assert.ok(beauty.instruction.toLowerCase().includes("vivid"));
+  assert.ok(beauty.instruction.toLowerCase().includes("active style"), "beauty judges against the active style");
   assert.equal(beauty.prompt, createRecord.prompt);
-  assert.ok(beauty.instruction.toLowerCase().includes("must not change this score")
-    || beauty.instruction.toLowerCase().includes("must not"));
+});
+
+test("the active style is embedded into the beauty item, not the others", () => {
+  const items = buildJudgingWorklist([createRecord], { activeStyle: "FLAT_NEON_MARKER_STYLE" });
+  const beauty = items.find((i) => i.probeId === "beauty_judge");
+  const adherence = items.find((i) => i.probeId === "adherence_judge");
+  assert.ok(beauty?.instruction.includes("FLAT_NEON_MARKER_STYLE"), "beauty item carries the active style");
+  assert.ok(!adherence?.instruction.includes("FLAT_NEON_MARKER_STYLE"), "adherence does not");
 });
 
 test("empty-prompt actions get no action-scoped judgements", () => {

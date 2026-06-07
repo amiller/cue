@@ -22,6 +22,7 @@ import {
   foldJudgements,
   type Judgement
 } from "./prompt-quality-judge.js";
+import { resolveActiveStyle } from "./aesthetic-identity.js";
 
 interface DecisionRow {
   index: number;
@@ -293,10 +294,14 @@ async function readJudgements(file: string): Promise<Judgement[]> {
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const source = args.source ?? ".cue/eval-analysis/picked-digests";
+  // Active style the beauty rubric judges against: an operator brief (--style / --style-file),
+  // else the default identity. resolveActiveStyle handles refine-vs-REPLACE.
+  const styleArg = args.style ?? (args["style-file"] ? await readFile(args["style-file"], "utf8") : "");
+  const activeStyle = resolveActiveStyle(styleArg);
   const baselineRows = await loadSource(source);
 
   if (args["emit-worklist"]) {
-    const worklist = buildJudgingWorklist(baselineRows);
+    const worklist = buildJudgingWorklist(baselineRows, { activeStyle });
     await writeFile(args["emit-worklist"], JSON.stringify(worklist, null, 2));
     console.log(`worklist (${worklist.length} items) -> ${args["emit-worklist"]}`);
   }
@@ -310,7 +315,7 @@ async function main(): Promise<void> {
   if (args.candidate) {
     const candRows = await loadSource(args.candidate);
     if (args["emit-candidate-worklist"]) {
-      const worklist = buildJudgingWorklist(candRows);
+      const worklist = buildJudgingWorklist(candRows, { activeStyle });
       await writeFile(args["emit-candidate-worklist"], JSON.stringify(worklist, null, 2));
       console.log(`candidate worklist (${worklist.length} items) -> ${args["emit-candidate-worklist"]}`);
     }

@@ -48,17 +48,17 @@ export const JUDGE_RUBRICS: JudgeRubric[] = [
   },
   {
     probeId: "beauty_judge",
-    title: "Beauty / creativity",
+    title: "Style execution",
     scope: "action",
     passThreshold: 0.5,
     instruction: [
-      "How vivid, specific, surprising, and shootable is this single image? Score 0-1.",
-      "1.0 = one clear hero, sensory-specific, genuinely surprising. 0.75 = specific/competent but unsurprising.",
-      "0.5 = serviceable but generic stock imagery. 0.25 = formulaic skeleton, only a camera verb or one adjective",
-      "swapped. 0.0 = degenerate (empty/one-line/near-verbatim).",
-      "CRITICAL: do NOT reward or penalize the presence/absence of a 'Style:/Motion:/Mood:' or 'Palette:' tag, a",
-      "stated palette, or ornate adjectives — judge the IMAGE CONTENT, not formatting or the camera verb. Removing the",
-      "tag block on otherwise-identical imagery must NOT change this score."
+      "Judge how strongly this prompt EXECUTES THE ACTIVE STYLE (given at the end) and how vivid and striking",
+      "that execution is — beauty here means a strong, on-style image, not generic prettiness. Score 0-1:",
+      "1.0 = fully on-style AND a vivid, striking single hero image; 0.75 = clearly on-style and competent;",
+      "0.5 = partially on-style, or on-style but generic/stock; 0.25 = barely on-style; 0.0 = OFF-style (e.g.",
+      "photoreal / 3D / muted / cinematic when the active style is flat / bold / vivid) or degenerate (empty/one-line).",
+      "Reward adopting the active style's medium, palette, contrast, and energy. Judge image content + style",
+      "execution, NOT formatting (ignore any trailing tag block)."
     ].join(" ")
   },
   {
@@ -117,18 +117,27 @@ function appliesTo(rubric: JudgeRubric, record: JudgeRecord): boolean {
   return isAction(record.tool) && record.prompt.trim().length > 0;
 }
 
-// The records × rubrics that need a qualitative judgement from the agent.
-export function buildJudgingWorklist(records: JudgeRecord[]): WorklistItem[] {
+// The records × rubrics that need a qualitative judgement from the agent. The beauty rubric is
+// parameterized by the ACTIVE STYLE (default identity or an operator override) — judging against
+// whatever style was in place, so the eval can never drift from what the director targeted.
+export function buildJudgingWorklist(
+  records: JudgeRecord[],
+  opts: { activeStyle?: string } = {}
+): WorklistItem[] {
   const items: WorklistItem[] = [];
   for (const record of records) {
     for (const rubric of JUDGE_RUBRICS) {
       if (!appliesTo(rubric, record)) continue;
+      const instruction =
+        rubric.probeId === "beauty_judge" && opts.activeStyle
+          ? `${rubric.instruction}\n\nACTIVE STYLE (the look this prompt should embody):\n${opts.activeStyle}`
+          : rubric.instruction;
       items.push({
         probeId: rubric.probeId,
         actionIndex: record.index,
         position: record.position,
         tool: record.tool,
-        instruction: rubric.instruction,
+        instruction,
         prompt: record.prompt,
         prevPrompt: record.prevPrompt,
         transcript: record.transcript

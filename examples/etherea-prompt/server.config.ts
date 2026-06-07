@@ -49,6 +49,7 @@ import {
   formatSceneKeywordMemory,
   keywordsFromArguments
 } from "./scene-keyword-memory.js";
+import { resolveActiveStyle } from "./aesthetic-identity.js";
 
 const CREATE_SCENE_TOOL_NAME = "video.create_scene";
 const UPDATE_SCENE_TOOL_NAME = "video.update_scene";
@@ -1461,12 +1462,13 @@ function ethereaPromptData(context: AssemblyContext): Record<string, unknown> {
 }
 
 function renderStyleContext(styleContext: string): string {
-  const value = styleContext.trim();
-  if (!value) return "";
+  // The ACTIVE VISUAL STYLE is always present: an operator brief/tag if set, else the strong
+  // default identity. It governs the LOOK (medium, palette, contrast, energy); the transcript
+  // still controls the subject. (Source of truth: aesthetic-identity.ts.)
   return [
-    "[STYLE TAGS / OPERATOR CONTEXT]",
-    value,
-    "Use this as persistent context for visual taste, speaker situation, and action threshold. Do not copy tags literally unless they are useful visual descriptors; translate them into stable scene qualities, pacing, lighting, composition, and visual proxies."
+    "[ACTIVE VISUAL STYLE]",
+    resolveActiveStyle(styleContext),
+    "This is the LOOK to render in — its medium, palette, contrast, and energy govern every prompt. The transcript controls the SUBJECT; this controls the treatment. Embody it; do not quote its words into the image."
   ].join("\n");
 }
 
