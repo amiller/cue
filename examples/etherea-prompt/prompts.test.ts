@@ -35,7 +35,7 @@ describe("ETHEREA_SYSTEM_PROMPT", () => {
   it("forbids language-bearing surfaces that create video text artifacts", () => {
     assert.match(ETHEREA_SYSTEM_PROMPT, /lettering/i);
     assert.match(ETHEREA_SYSTEM_PROMPT, /typography/i);
-    assert.match(ETHEREA_SYSTEM_PROMPT, /statements/i);
+    assert.match(ETHEREA_SYSTEM_PROMPT, /inscription/i);
   });
 
   it("treats style tags as operator context instead of literal prompt tags", () => {

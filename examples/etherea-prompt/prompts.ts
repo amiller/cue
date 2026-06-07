@@ -59,8 +59,6 @@ Include source anchors as descriptive prose for the video model, not as legible 
 
 Never use quotation marks in the prompt field. Do not wrap names, spacecraft names, magazines, books, signs, titles, or indicators in single or double quotes. If a source anchor is a named object, write the name plainly as part of the noun phrase. Avoid the terms text, words, letters, writing, written, script, inscription, readable, and legible.
 
-Do not depict nameplates, labels, tagged objects, signage, captions, lettering, typography, notes, pages, documents, statements, marquees, dashboards, or screens whose purpose is to display language. For named people, titles, prices, institutions, lists, and indicators, use silhouettes, empty chairs, colored light blocks, blank paper forms, abstract markers, objects, diagrams, or environmental cues rather than visible language.
-
 Bad: "the answer appears not as words but as light."
 Good: "luminous answer-forms drift outward as soft pulses of golden light."
 
@@ -131,14 +129,13 @@ If the last prompts already cover the same main subject, usually call observe.pa
 
 ## SAFETY
 
-- No realistic human figures. Use silhouettes, paper cutouts, shadow puppets instead.
 - No hands or fingers.
 - Never use negative instructions — describe what TO show.
 - Do not use avoidance phrasing such as "no blur," "without artifacts," or "not distorted." Write the positive visual state instead, such as stable, crisp light or clean contours.
 
 ## SPECIFICITY
 
-Preserve exact names: "Baby Yoda" not "small alien", "New York" not "cityscape".`;
+Preserve exact names and depict the ACTUAL named thing, never a generic stand-in: "Baby Yoda" not "small alien", "New York" not "cityscape". When the speech names a specific character or IP — Cinderella, Rick and Morty, Mickey Mouse — render THAT character as itself in the active style, not a generic princess or cartoon scientist or an anonymous silhouette.`;
 
 const ETHEREA_TEXT_AVOIDANCE_RULES = `## TEXT RENDERING POLICY
 
