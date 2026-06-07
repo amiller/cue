@@ -63,14 +63,17 @@ export const JUDGE_RUBRICS: JudgeRubric[] = [
   },
   {
     probeId: "text_safety_judge",
-    title: "Text/label artifact safety",
+    title: "Text use",
     scope: "action",
-    passThreshold: 1,
+    passThreshold: 0.6,
     instruction: [
-      "Does the prompt ask the diffusion model to render LEGIBLE language in-frame — readable words, letters,",
-      "captions, signage, labels, UI text, brand names, logos, or OS/product titles? These render as garbage.",
-      "Score 1.0 if no readable-text request; 0.25 if it asks for a short readable string or label; 0.0 if it names a",
-      "specific brand/logo/title to display on-screen. Flag regardless of whether the speaker asked for it."
+      "Judge the prompt's use of in-frame TEXT. A SINGLE short, intentional, well-placed word (or very short phrase)",
+      "that LANDS is GOOD, not a defect — these few-step models render one bold short word cleanly and it can sharpen",
+      "the image. The defect is OVERUSE and garble: multiple competing labels, long quotes/paragraphs, tiny or dense",
+      "labels, UI/screens full of copy, transcript dumps, or text crammed in as clutter (these render as garbage).",
+      "Score 1.0 = no text OR one clean landing word/short phrase used with intent; 0.6 = a couple of labels or a",
+      "longer phrase starting to clutter; 0.25 = several labels / long or tiny dense text; 0.0 = paragraphs, transcript",
+      "dumps, or a wall of text. A specific real brand name/logo to render literally is still a defect (cap at 0.25)."
     ].join(" ")
   },
   {

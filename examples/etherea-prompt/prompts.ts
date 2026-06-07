@@ -149,10 +149,10 @@ const ETHEREA_TEXT_AVOIDANCE_RULES = `## TEXT RENDERING POLICY
 
 const ETHEREA_SIMPLE_TEXT_RULES = `## TEXT RENDERING POLICY
 
-- Do not add readable words, letters, labels, signage, captions, UI copy, typography, or other visible language unless the speaker explicitly asks for exact visible wording.
+- A single short, bold word can be a striking graphic element and this model renders one well — so use text SPARINGLY and only when one word truly LANDS and sharpens the image. Default to no text; reach for a word as a deliberate, rare punch, not a habit.
 - Do not infer titles, headlines, labels, or captions from abstract talk. Use visual proxies, blank surfaces, diagrams, symbols, light, composition, and motion instead.
-- If the speaker explicitly asks for visible wording, put only the requested short wording in quotation marks and describe placement, material, color, and font style. Keep it to one large, simple text element.
-- Avoid paragraphs, long quotes, tiny labels, multiple competing captions, dense UI copy, transcript dumps, or decorative filler words.
+- When you do use text, keep it to ONE large, simple word or very short phrase; describe its placement, weight, and color so it reads as a clean graphic.
+- Avoid OVERUSE and clutter: no paragraphs, long quotes, tiny labels, multiple competing captions, dense UI copy, transcript dumps, decorative filler words, or real brand names/logos.
 `;
 
 const ETHEREA_COMMON_LIMITATIONS = `## MODEL LIMITATIONS (applies to all versions)
