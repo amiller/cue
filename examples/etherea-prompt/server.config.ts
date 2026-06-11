@@ -50,7 +50,7 @@ import {
   formatSceneKeywordMemory,
   keywordsFromArguments
 } from "./scene-keyword-memory.js";
-import { loadStyleBundles } from "./style-bundles.js";
+import { createStyleBundleSource } from "./style-bundles.js";
 import { STYLE_TAGS_MAX_COUNT, STYLE_TAG_MAX_LENGTH, parseStyleTags } from "./style-tags.js";
 import {
   applyLegacyStyleContextToState,
@@ -136,10 +136,11 @@ interface EthereaRuntimeProfile {
   allowIdleDrift: boolean;
 }
 
-// Canonical style infrastructure: the bundle catalogue (styles.json) and the disk-persisted
-// per-session tag store. Tags survive a Cue server restart; a missing/corrupt state file
-// falls back to empty tags (= the house-default bundle).
-const STYLE_BUNDLES = loadStyleBundles();
+// Canonical style infrastructure: the bundle catalogue (styles.json + styles/*.md,
+// live-rescanned so operators can drop/edit markdown bundles mid-show) and the
+// disk-persisted per-session tag store. Tags survive a Cue server restart; a
+// missing/corrupt state file falls back to empty tags (= the house-default bundle).
+const STYLE_BUNDLES = createStyleBundleSource();
 const styleTagStore = new StyleTagStore(
   process.env.CUE_STYLE_STATE_PATH ?? resolve("examples/etherea-prompt/.cue-style-state.json")
 );
@@ -1360,7 +1361,7 @@ function profileFor(sessionId: string | undefined): EthereaRuntimeProfile {
 
 // The ONE derived directive string injected into prompts and surfaced on every API.
 function styleDirectiveFor(profile: EthereaRuntimeProfile): string {
-  return renderStyleTagState(profile.style, STYLE_BUNDLES);
+  return renderStyleTagState(profile.style, STYLE_BUNDLES());
 }
 
 function profileJson(profile: EthereaRuntimeProfile): JsonObject {
