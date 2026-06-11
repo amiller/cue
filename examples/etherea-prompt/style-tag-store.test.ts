@@ -81,3 +81,24 @@ test("malformed entries are sanitized on load instead of crashing", () => {
     });
   });
 });
+
+test("a brand-new session inherits the most recently saved style", () => {
+  const statePath = join(tmpdir(), `style-store-latest-${Date.now()}.json`);
+  try {
+    const before = new StyleTagStore(statePath);
+    before.save("ephemeral-uuid-1", {
+      styleTags: ["afterlives", "warm neon"],
+      syntheticDirectives: {},
+    });
+
+    // New process, brand-new session id (live ids are ephemeral per backend boot).
+    const after = new StyleTagStore(statePath);
+    assert.equal(after.load("ephemeral-uuid-2"), undefined);
+    assert.deepEqual(after.loadOrInherit("ephemeral-uuid-2"), {
+      styleTags: ["afterlives", "warm neon"],
+      syntheticDirectives: {},
+    });
+  } finally {
+    rmSync(statePath, { force: true });
+  }
+});

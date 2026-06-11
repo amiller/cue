@@ -1349,8 +1349,10 @@ function profileFor(sessionId: string | undefined): EthereaRuntimeProfile {
   if (existing) return existing;
   const created = { ...DEFAULT_PROFILE, style: cloneStyleTagState(DEFAULT_PROFILE.style) };
   // Disk is the canonical style store: persisted tags win over boot defaults so a Cue
-  // restart comes back with the same tags.
-  const persistedStyle = styleTagStore.load(key);
+  // restart comes back with the same tags. Live session ids are ephemeral (fresh uuid
+  // per radio-backend boot), so a brand-new session inherits the most recently saved
+  // style instead of silently reverting to house-default.
+  const persistedStyle = styleTagStore.loadOrInherit(key);
   if (persistedStyle) created.style = persistedStyle;
   profiles.set(key, created);
   return created;
