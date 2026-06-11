@@ -2,8 +2,17 @@ import { renderActionBoundary } from "@cue/core";
 
 export const ETHEREA_PROMPT_VERSION = "v12_simple";
 
-export const ETHEREA_DEFAULT_PROMPT =
+export const SPRING_AWAKENING_DEFAULT_PROMPT =
   "A slow, intimate time-lapse of spring awakening — begin in the cold stillness of late winter earth, where the ground is dark and damp and sleeping, and then feel the first imperceptible stirring beneath the surface, the pale green tips of crocus shoots pressing upward through half-frozen soil like small fists of faith. Follow the unfolding in exquisite detail: the way a snowdrop's single white bell bows its head as if praying itself into existence, the paper-thin petals still creased with the memory of being tightly wound inside the bud, veined with the faintest green like a map of rivers seen from impossible height.";
+
+// The scene used before any speech arrives (and as the cache-flush fallback). Operators can
+// re-skin it per show with CUE_DEFAULT_PROMPT, the same way CUE_STYLE_CONTEXT re-skins the style.
+export function resolveDefaultScenePrompt(override?: string): string {
+  const prompt = (override ?? "").trim();
+  return prompt || SPRING_AWAKENING_DEFAULT_PROMPT;
+}
+
+export const ETHEREA_DEFAULT_PROMPT = resolveDefaultScenePrompt(process.env.CUE_DEFAULT_PROMPT);
 
 const V12_SIMPLE_SYSTEM_PROMPT = `You generate video prompts for LongLive, a real-time AI video model based on Wan 2.1.
 

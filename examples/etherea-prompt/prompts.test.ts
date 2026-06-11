@@ -6,8 +6,24 @@ import {
   ethereaCompactSystemPromptForCue,
   ethereaCompactUserTemplateForCue,
   ethereaSystemPromptForCue,
-  ethereaUserTemplateForCue
+  ethereaUserTemplateForCue,
+  resolveDefaultScenePrompt,
+  SPRING_AWAKENING_DEFAULT_PROMPT
 } from "./prompts.js";
+
+describe("resolveDefaultScenePrompt", () => {
+  it("falls back to the spring-awakening prompt when no override is set", () => {
+    assert.equal(resolveDefaultScenePrompt(undefined), SPRING_AWAKENING_DEFAULT_PROMPT);
+    assert.equal(resolveDefaultScenePrompt(""), SPRING_AWAKENING_DEFAULT_PROMPT);
+    assert.equal(resolveDefaultScenePrompt("   "), SPRING_AWAKENING_DEFAULT_PROMPT);
+  });
+
+  it("uses a CUE_DEFAULT_PROMPT override verbatim (trimmed)", () => {
+    const override = "A vast dark room lit by a single distant candle.";
+    assert.equal(resolveDefaultScenePrompt(override), override);
+    assert.equal(resolveDefaultScenePrompt(`  ${override}  `), override);
+  });
+});
 
 describe("ETHEREA_SYSTEM_PROMPT", () => {
   it("requires same-world updates to preserve the active source setting", () => {

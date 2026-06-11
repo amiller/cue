@@ -29,3 +29,5 @@ examples/etherea-prompt/eval/results.json
 # Per-session style tag state (disk-persisted runtime data, survives Cue restarts)
 examples/etherea-prompt/.cue-style-state.json
 examples/etherea-prompt/.cue-style-state.json.tmp
+
+.cue/

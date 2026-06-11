@@ -30,6 +30,7 @@
     "bench:etherea": "tsx examples/etherea-prompt/eval/run-benchmark-suite.ts",
     "autoresearch:etherea": "pnpm build && tsx examples/etherea-prompt/autoresearch.ts",
     "etherea:video-feedback": "pnpm build && tsx examples/etherea-prompt/video-feedback.ts",
+    "etherea:style": "tsx examples/etherea-prompt/apply-style-preset.ts",
     "benchmark:mural:preflight": "node scripts/mural-stack-preflight.mjs"
   },
   "devDependencies": {
