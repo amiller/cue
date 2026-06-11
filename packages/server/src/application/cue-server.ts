@@ -266,7 +266,9 @@ export class CueServer {
     this.recording = new CueRecordingWriter(options.config.recording);
     this.server = http.createServer((request, response) => {
       this.handleHttp(request, response).catch((error) => {
-        this.writeJson(response, 500, { error: String(error?.message ?? error) });
+        this.writeJson(response, httpStatusCodeForError(error), {
+          error: String(error?.message ?? error)
+        });
       });
     });
 
@@ -405,6 +407,15 @@ export class CueServer {
       return;
     }
 
+    if (request.method === "GET" && match.route === "runtime") {
+      const harness = await this.session(match.sessionId);
+      this.writeJson(response, 200, {
+        sessionId: match.sessionId,
+        runtime: await this.runtimeSummary(match.sessionId, harness)
+      });
+      return;
+    }
+
     if ((request.method === "PATCH" || request.method === "POST") && match.route === "runtime") {
       const harness = await this.session(match.sessionId);
       this.markSessionActive(match.sessionId);
@@ -419,9 +430,15 @@ export class CueServer {
         harness,
         body
       });
+      const runtime = await this.runtimeSummary(match.sessionId, harness);
+      this.broadcastSessionEvent(match.sessionId, {
+        type: "runtime.updated",
+        sessionId: match.sessionId,
+        runtime
+      });
       this.writeJson(response, 200, {
         sessionId: match.sessionId,
-        runtime: await this.runtimeSummary(match.sessionId, harness)
+        runtime
       });
       return;
     }
@@ -1290,6 +1307,16 @@ function observationSchema(): JsonObject {
       }
     ]
   };
+}
+
+// Errors may carry an explicit HTTP status (e.g. statusCode 400 from runtime patch
+// validation); anything else stays a 500.
+function httpStatusCodeForError(error: unknown): number {
+  const statusCode = (error as { statusCode?: unknown } | null | undefined)?.statusCode;
+  if (typeof statusCode === "number" && statusCode >= 400 && statusCode <= 599) {
+    return statusCode;
+  }
+  return 500;
 }
 
 function runtimePatchSchema(): JsonObject {

@@ -1211,6 +1211,88 @@ test("Moondream vlmProvider emits probe signals that can fire cues", async () =>
   }
 });
 
+test("server serves GET runtime, broadcasts runtime.updated, and maps statusCode errors to 400", async () => {
+  const styleTagsBySession = new Map<string, string[]>();
+  const server = await startServer({
+    port: 0,
+    runtimeState({ sessionId }) {
+      const styleTags = styleTagsBySession.get(sessionId) ?? [];
+      return {
+        styleTags,
+        styleDirective: styleTags.length > 0 ? styleTags.join(" + ") : "house-default directive"
+      };
+    },
+    configureRuntime({ sessionId, body }) {
+      if (!("styleTags" in body)) return;
+      const tags = body.styleTags;
+      if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string" || !tag.trim())) {
+        const error = new Error("Invalid styleTags: every tag must be a nonempty string") as Error & {
+          statusCode: number;
+        };
+        error.statusCode = 400;
+        throw error;
+      }
+      styleTagsBySession.set(sessionId, tags as string[]);
+    },
+    createHarness({ sessionId }) {
+      return new CueHarness({ sessionId, cues: [new ManualHeartbeat()], programs: [], tools: [] });
+    }
+  });
+
+  let ws: WebSocket | undefined;
+  try {
+    const initial = await fetch(`${server.url()}/sessions/demo/runtime`);
+    assert.equal(initial.status, 200);
+    const initialBody = (await initial.json()) as {
+      runtime: { styleTags: string[]; styleDirective: string };
+    };
+    assert.deepEqual(initialBody.runtime.styleTags, []);
+    assert.equal(initialBody.runtime.styleDirective, "house-default directive");
+
+    ws = new WebSocket(`${server.url().replace("http", "ws")}/sessions/demo/events`);
+    const ready = waitForMessage<{ type: string }>(ws, (candidate) => candidate.type === "ready");
+    const runtimeUpdated = waitForMessage<{
+      type: string;
+      runtime: { styleTags: string[]; styleDirective: string };
+    }>(ws, (candidate) => candidate.type === "runtime.updated");
+    await waitForOpen(ws);
+    await ready;
+
+    const patched = await fetch(`${server.url()}/sessions/demo/runtime`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ styleTags: ["afterlives", "warm neon"] })
+    });
+    assert.equal(patched.status, 200);
+    const patchedBody = (await patched.json()) as {
+      runtime: { styleTags: string[]; styleDirective: string };
+    };
+    assert.deepEqual(patchedBody.runtime.styleTags, ["afterlives", "warm neon"]);
+    assert.equal(patchedBody.runtime.styleDirective, "afterlives + warm neon");
+
+    const updatedEvent = await runtimeUpdated;
+    assert.deepEqual(updatedEvent.runtime.styleTags, ["afterlives", "warm neon"]);
+    assert.equal(updatedEvent.runtime.styleDirective, "afterlives + warm neon");
+
+    const invalid = await fetch(`${server.url()}/sessions/demo/runtime`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ styleTags: ["fine", 7] })
+    });
+    assert.equal(invalid.status, 400);
+    const invalidBody = (await invalid.json()) as { error: string };
+    assert.match(invalidBody.error, /Invalid styleTags/);
+
+    const afterInvalid = await fetch(`${server.url()}/sessions/demo/runtime`);
+    const afterInvalidBody = (await afterInvalid.json()) as { runtime: { styleTags: string[] } };
+    assert.deepEqual(afterInvalidBody.runtime.styleTags, ["afterlives", "warm neon"]);
+    ws.close();
+  } finally {
+    ws?.close();
+    await server.close();
+  }
+});
+
 function parseJsonl(contents: string): Array<Record<string, any>> {
   return contents
     .trim()

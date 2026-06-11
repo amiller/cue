@@ -38,6 +38,7 @@ import {
 import {
   ETHEREA_DEFAULT_PROMPT,
   ETHEREA_PROMPT_VERSION,
+  resolveDefaultScenePrompt,
   ethereaCompactSystemPromptForCue,
   ethereaCompactUserTemplateForCue,
   ethereaOutputPromptOptionsFor,
@@ -49,7 +50,17 @@ import {
   formatSceneKeywordMemory,
   keywordsFromArguments
 } from "./scene-keyword-memory.js";
-import { resolveActiveStyle } from "./aesthetic-identity.js";
+import { loadStyleBundles } from "./style-bundles.js";
+import { STYLE_TAGS_MAX_COUNT, STYLE_TAG_MAX_LENGTH, parseStyleTags } from "./style-tags.js";
+import {
+  applyLegacyStyleContextToState,
+  applyStyleTagsToState,
+  cloneStyleTagState,
+  renderStyleTagState,
+  styleTagStateFromLegacyBootStyleContext,
+  type StyleTagState
+} from "./style-tag-state.js";
+import { StyleTagStore } from "./style-tag-store.js";
 
 const CREATE_SCENE_TOOL_NAME = "video.create_scene";
 const UPDATE_SCENE_TOOL_NAME = "video.update_scene";
@@ -115,11 +126,37 @@ interface EthereaRuntimeProfile {
   includeRuntimeSignals: boolean;
   updatePolicy: string;
   driftDirective: string;
-  styleContext: string;
+  // Canonical style store: tags + synthetic legacy directive bundles. The directive injected
+  // into prompts is always DERIVED from this via renderStyleTagState — never hand-set.
+  style: StyleTagState;
+  defaultPrompt: string;
   minimumTranscriptSegmentsBeforeFirstPrompt: number;
   minimumTranscriptSegmentsBetweenPrompts: number;
   shortLineMinimumTranscriptSegmentsBetweenPrompts: number;
   allowIdleDrift: boolean;
+}
+
+// Canonical style infrastructure: the bundle catalogue (styles.json) and the disk-persisted
+// per-session tag store. Tags survive a Cue server restart; a missing/corrupt state file
+// falls back to empty tags (= the house-default bundle).
+const STYLE_BUNDLES = loadStyleBundles();
+const styleTagStore = new StyleTagStore(
+  process.env.CUE_STYLE_STATE_PATH ?? resolve("examples/etherea-prompt/.cue-style-state.json")
+);
+const LEGACY_BOOT_STYLE_CONTEXT =
+  process.env.CUE_STYLE_CONTEXT ?? manifestProfileText("styleContext", "");
+if (process.env.CUE_STYLE_CONTEXT?.trim()) {
+  console.warn(
+    [
+      "================================================================================",
+      "DEPRECATED: CUE_STYLE_CONTEXT is set. Style is now first-class in Cue as styleTags",
+      "(PATCH /sessions/:id/runtime {\"styleTags\": [...]}; bundles live in",
+      "examples/etherea-prompt/styles.json). The env brief has been converted into the",
+      "one-tag synthetic directive bundle 'legacy-env-style' instead of being honored",
+      "silently. Unset CUE_STYLE_CONTEXT and use styleTags / styles.json bundles.",
+      "================================================================================"
+    ].join("\n")
+  );
 }
 
 const DEFAULT_PROFILE: EthereaRuntimeProfile = {
@@ -140,7 +177,8 @@ const DEFAULT_PROFILE: EthereaRuntimeProfile = {
   includeRuntimeSignals: manifestProfileBoolean("includeRuntimeSignals", true),
   updatePolicy: manifestProfileText("updatePolicy", ""),
   driftDirective: manifestProfileText("driftDirective", ""),
-  styleContext: process.env.CUE_STYLE_CONTEXT ?? manifestProfileText("styleContext", ""),
+  style: styleTagStateFromLegacyBootStyleContext(LEGACY_BOOT_STYLE_CONTEXT),
+  defaultPrompt: ETHEREA_DEFAULT_PROMPT,
   minimumTranscriptSegmentsBeforeFirstPrompt:
     numberFromEnv("CUE_MIN_SEGMENTS_BEFORE_FIRST_PROMPT") ??
     manifestProfileNumber("minimumTranscriptSegmentsBeforeFirstPrompt", 1),
@@ -219,10 +257,22 @@ const ETHEREA_PROFILE_SCHEMA: JsonObject = {
       type: "string",
       description: "Instruction used only on idle/drift cues."
     },
+    styleTags: {
+      type: "array",
+      maxItems: STYLE_TAGS_MAX_COUNT,
+      items: { type: "string", minLength: 1, maxLength: STYLE_TAG_MAX_LENGTH },
+      description:
+        "Canonical style tags (the single style store, persisted across restarts). Tags matching a bundle name in styles.json expand to that bundle's directive; remaining tags compose as plain style descriptors. Empty list renders the house-default bundle. The injected directive is always derived from these tags."
+    },
     styleContext: {
       type: "string",
       description:
-        "Persistent operator style tags or context from the Etherea interface. Used to shape visual taste, speaker context, and action threshold without being copied literally into prompts."
+        "DEPRECATED back-compat field. A raw style brief patched here is translated into the synthetic one-tag bundle 'legacy-style-context' (empty string clears back to house-default). Patch styleTags instead."
+    },
+    defaultPrompt: {
+      type: "string",
+      description:
+        "Operator override for the session's default scene prompt (pre-speech fallback and keyword-memory seed). Empty restores the built-in default."
     },
     minimumTranscriptSegmentsBeforeFirstPrompt: {
       type: "integer",
@@ -555,7 +605,9 @@ function cacheFlushPromptTool(): MappedActionTool {
         {
           type: CACHE_FLUSH_ACTION_TYPE,
           payload: {
-            prompt: previous?.prompt ?? ETHEREA_DEFAULT_PROMPT,
+            prompt:
+              previous?.prompt ??
+              resolveDefaultScenePrompt(profileFor(context.sessionId).defaultPrompt),
             reset: false,
             cacheFlush: true,
             semanticReset: false,
@@ -744,8 +796,13 @@ export default {
     await forwardPromptActionToEaselAgent(action, context.sessionId);
   },
   runtimeState({ sessionId, harness }) {
+    const profile = profileFor(sessionId);
     return {
-      profile: profileJson(profileFor(sessionId)),
+      profile: profileJson(profile),
+      // Canonical style surface (mirrored in profile): the tag list and the rendered
+      // directive actually injected into prompts.
+      styleTags: [...profile.style.styleTags],
+      styleDirective: styleDirectiveFor(profile),
       profileSchema: ETHEREA_PROFILE_SCHEMA,
       currentHeadline: HEADLINE_TOOL_ENABLED
         ? latestHeadlinePayload(harness.state.decisionHistory) ?? null
@@ -758,8 +815,7 @@ export default {
           temperature: 0.65,
           updatePolicy:
             "Act only on stable semantic turns, then pass through repeated development of the same motif.",
-          styleContext:
-            "live talk, keynote, illustrate rhetorical structure, motivation, planning, calm diagrams",
+          styleTags: ["afterlives", "warm neon accents", "live talk"],
           minimumTranscriptSegmentsBeforeFirstPrompt: 7,
           minimumTranscriptSegmentsBetweenPrompts: 0,
           shortLineMinimumTranscriptSegmentsBetweenPrompts: 0,
@@ -772,6 +828,9 @@ export default {
     if ("profile" in body) {
       patchProfile(sessionId, body.profile);
     }
+    if ("styleTags" in body) {
+      patchProfile(sessionId, { styleTags: body.styleTags });
+    }
     if ("styleContext" in body) {
       patchProfile(sessionId, { styleContext: body.styleContext });
     }
@@ -779,18 +838,18 @@ export default {
       patchProfile(sessionId, body.etherea.profile);
     }
   },
-  agentManifest() {
+  agentManifest({ sessionId }) {
     return {
       ethereaPromptEngine: {
         tools: ACTIVE_AGENT_TOOL_NAMES,
         action: videoPromptActionType(false),
-        defaultPrompt: ETHEREA_DEFAULT_PROMPT,
+        defaultPrompt: resolveDefaultScenePrompt(profileFor(sessionId).defaultPrompt),
         profileSchema: ETHEREA_PROFILE_SCHEMA,
         tuningGuidance: [
           "Lower transcriptWindowSeconds and transcriptMaxSegments when prompts feel stale or over-contextual.",
           "Raise priorPromptCount when drift needs more continuity; lower it when the model repeats itself.",
           "Edit updatePolicy when the model is too eager or too passive.",
-          "Use styleContext for persistent style tags, presentation context, and action-threshold bias from the Etherea interface.",
+          "Use styleTags (the canonical, disk-persisted style store) for persistent looks: bundle names from styles.json expand to full directives, plain tags compose as style descriptors, and an empty list renders the house-default bundle. styleContext is deprecated and only translated for back-compat.",
           ...(HEADLINE_TOOL_ENABLED
             ? [
                 "Use video.update_headline for intentional one-to-three-word presentation headlines; scene tools will receive the current headline as context without changing it themselves."
@@ -1288,9 +1347,18 @@ function profileFor(sessionId: string | undefined): EthereaRuntimeProfile {
   const key = sessionId ?? "default";
   const existing = profiles.get(key);
   if (existing) return existing;
-  const created = { ...DEFAULT_PROFILE };
+  const created = { ...DEFAULT_PROFILE, style: cloneStyleTagState(DEFAULT_PROFILE.style) };
+  // Disk is the canonical style store: persisted tags win over boot defaults so a Cue
+  // restart comes back with the same tags.
+  const persistedStyle = styleTagStore.load(key);
+  if (persistedStyle) created.style = persistedStyle;
   profiles.set(key, created);
   return created;
+}
+
+// The ONE derived directive string injected into prompts and surfaced on every API.
+function styleDirectiveFor(profile: EthereaRuntimeProfile): string {
+  return renderStyleTagState(profile.style, STYLE_BUNDLES);
 }
 
 function profileJson(profile: EthereaRuntimeProfile): JsonObject {
@@ -1306,7 +1374,12 @@ function profileJson(profile: EthereaRuntimeProfile): JsonObject {
     includeRuntimeSignals: profile.includeRuntimeSignals,
     updatePolicy: profile.updatePolicy,
     driftDirective: profile.driftDirective,
-    styleContext: profile.styleContext,
+    styleTags: [...profile.style.styleTags],
+    styleDirective: styleDirectiveFor(profile),
+    // Back-compat: legacy readers of profile.styleContext see the same derived directive
+    // that prompts receive (it is never hand-set anymore).
+    styleContext: styleDirectiveFor(profile),
+    defaultPrompt: profile.defaultPrompt,
     minimumTranscriptSegmentsBeforeFirstPrompt:
       profile.minimumTranscriptSegmentsBeforeFirstPrompt,
     minimumTranscriptSegmentsBetweenPrompts: profile.minimumTranscriptSegmentsBetweenPrompts,
@@ -1331,13 +1404,35 @@ function patchProfile(sessionId: string, rawPatch: unknown): EthereaRuntimeProfi
   setBoolean(next, patch, "includeRuntimeSignals");
   setString(next, patch, "updatePolicy", 2000);
   setString(next, patch, "driftDirective", 2000);
-  setString(next, patch, "styleContext", 2000);
+  setString(next, patch, "defaultPrompt", 4000);
+
+  // Canonical style store. styleTags replaces the list (validated: 400 listing offenders);
+  // a legacy styleContext brief is translated into a synthetic one-tag directive bundle so
+  // the old API field keeps working through the ONE tags -> directive rendering path.
+  let styleChanged = false;
+  if ("styleTags" in patch) {
+    next.style = applyStyleTagsToState(next.style, parseStyleTags(patch.styleTags));
+    styleChanged = true;
+  }
+  if (typeof patch.styleContext === "string") {
+    console.warn(
+      `[etherea-style] DEPRECATED: profile.styleContext patch on session '${sessionId}' — ` +
+        "translated into the synthetic tag 'legacy-style-context'. Patch styleTags instead."
+    );
+    next.style = applyLegacyStyleContextToState(next.style, patch.styleContext.slice(0, 4000));
+    styleChanged = true;
+  }
+
   setInteger(next, patch, "minimumTranscriptSegmentsBeforeFirstPrompt", 0, 100);
   setInteger(next, patch, "minimumTranscriptSegmentsBetweenPrompts", 0, 100);
   setInteger(next, patch, "shortLineMinimumTranscriptSegmentsBetweenPrompts", 0, 100);
   setBoolean(next, patch, "allowIdleDrift");
 
   profiles.set(sessionId, next);
+  // Write-through persistence: style changes survive a Cue server restart.
+  if (styleChanged) {
+    styleTagStore.save(sessionId, next.style);
+  }
   return next;
 }
 
@@ -1450,7 +1545,7 @@ function ethereaPromptData(context: AssemblyContext): Record<string, unknown> {
       : renderRecentPrompts(context, profile),
     promptState: renderPromptState(context),
     transcript,
-    styleContext: renderStyleContext(profile.styleContext),
+    styleContext: renderStyleContext(styleDirectiveFor(profile)),
     headlineContext: renderHeadlineContext(context),
     driftDirective: mode === "drift" ? profile.driftDirective : "",
     runtimeInstructions: USE_COMPACT_LLM_PROMPT
@@ -1461,13 +1556,14 @@ function ethereaPromptData(context: AssemblyContext): Record<string, unknown> {
   };
 }
 
-function renderStyleContext(styleContext: string): string {
-  // The ACTIVE VISUAL STYLE is always present: an operator brief/tag if set, else the strong
-  // default identity. It governs the LOOK (medium, palette, contrast, energy); the transcript
-  // still controls the subject. (Source of truth: aesthetic-identity.ts.)
+function renderStyleContext(activeStyleDirective: string): string {
+  // The ACTIVE VISUAL STYLE is always present: derived from the session's styleTags via the
+  // bundle catalogue (empty tags -> house-default). It governs the LOOK (medium, palette,
+  // contrast, energy); the transcript still controls the subject. (Source of truth:
+  // styles.json + style-directive-renderer.ts.)
   return [
     "[ACTIVE VISUAL STYLE]",
-    resolveActiveStyle(styleContext),
+    activeStyleDirective,
     "This is the LOOK to render in — its medium, palette, contrast, and energy govern every prompt. The transcript controls the SUBJECT; this controls the treatment. Embody it; do not quote its words into the image."
   ].join("\n");
 }
@@ -1641,7 +1737,11 @@ function renderRecentPrompts(
   }));
 
   if (entries.length === 0) {
-    entries.push({ age: "session default", keywords: deriveKeywordsFromPrompt(ETHEREA_DEFAULT_PROMPT), tool: "create_scene" });
+    entries.push({
+      age: "session default",
+      keywords: deriveKeywordsFromPrompt(resolveDefaultScenePrompt(profile.defaultPrompt)),
+      tool: "create_scene"
+    });
   }
 
   return formatSceneKeywordMemory(entries.slice(0, profile.priorPromptCount));
