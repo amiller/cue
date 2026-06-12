@@ -341,6 +341,7 @@ ${actionBoundary}
 - Call ${toolNames.createSceneTool} for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.
 - Call ${toolNames.updateSceneTool} for continuity, refinement, same-world beat refreshes, related same-world development, release, recognition, color, lighting, mood, and gradual evolution inside the current scene.
 - Always call a scene tool with a complete prompt; never return an empty prompt and never decline to act.
+- NEVER call ${toolNames.createSceneTool} on filler, acknowledgements, repetition, or connective speech. A hard cut needs a genuinely new subject, setting, or focal world in the newest speech; everything else is ${toolNames.updateSceneTool}.
 - Do not ask a tool to decide reset. The tool choice itself decides whether this is a new scene or a same-world update.
 ${toolNames.headlineTool ? `
 ## HEADLINE TOOL
@@ -377,7 +378,7 @@ Select exactly one eligible tool. Do not answer in prose.
 
 Call ${toolNames.createSceneTool} for the first prompt, explicit show/reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.
 Call ${toolNames.updateSceneTool} for same-world continuity, refinement, mood, lighting, color, release, recognition, presentation diagrams, and selective beat refreshes.
-For filler, false starts, logistics, provider/debug discussion, repetition, connective narration, or ambiguous fragments, still call ${toolNames.updateSceneTool} — as the smallest honest same-scene evolution (light, atmosphere, camera, subtle motion), keeping subject, setting, and palette, never verbatim and never empty.
+For filler, false starts, logistics, provider/debug discussion, repetition, connective narration, or ambiguous fragments, still call ${toolNames.updateSceneTool} — as the smallest honest same-scene evolution (light, atmosphere, camera, subtle motion), keeping subject, setting, and palette, never verbatim and never empty. NEVER call ${toolNames.createSceneTool} on such beats: a hard cut needs a genuinely new subject, setting, or focal world in the newest speech.
 ${toolNames.headlineTool ? `Call ${toolNames.headlineTool} only for a durable one-to-three-word talk-section headline; it does not change the visual scene.` : ""}
 ${toolNames.cacheFlushTool ? `Call ${toolNames.cacheFlushTool} only when the visual runtime cache must be cleared.` : ""}
 

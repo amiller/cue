@@ -264,6 +264,13 @@ export class CueHarness {
     const toolSpecs = this.toolRegistry.eligibleSpecs(context, {
       allowedTools: program.allowedTools
     });
+    // No eligible tools (e.g. every scene tool cooling down and the pass tool
+    // disabled): calling the provider would send an empty tool list with a
+    // required tool choice — a guaranteed 400 and a dead cue. Skip the call;
+    // the beat simply holds.
+    if (toolSpecs.length === 0) {
+      return emitted;
+    }
     const exposedToolNames = new Set(toolSpecs.map((tool) => tool.name));
     const llmProvider = program.llmProvider ?? program.model ?? this.llmProvider;
     if (!llmProvider) {
