@@ -64,7 +64,11 @@ bonus), while adherence / beauty / decision_quality must **hold** within ~0.05.
 
 - The rut is **condition-dependent**: it appears under repetitive speech + dense action, not natural
   varied speech. `--force-action` (in `run-talk-benchmark.ts`) makes a prompt fire every beat and
-  surfaces the worst case; the suite uses natural act/pass behavior.
+  surfaces the worst case. **Since 2026-06-12 always-act is the LIVE contract** (the pass tool is
+  disabled — CUE_PASS_TOOL_ENABLED=false — and the prompt routes idea-free beats to minimal
+  same-scene evolutions), so the suite now exercises that worst case by default and repetitiveness
+  is the primary regression axis. Baselines generated under the old act/pass behavior are not
+  comparable; re-baseline before A/B verdicts.
 - `beauty` is averaged per **unique** prompt, but a heavily-rutted stream has few unique images and
   can look artificially good; weight beauty by creative variety when refining.
 - The benchmark judges the **prompt text**, not the rendered frame. Scoring the actual render is a

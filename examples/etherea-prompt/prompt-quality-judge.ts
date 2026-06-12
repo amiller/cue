@@ -83,9 +83,12 @@ export const JUDGE_RUBRICS: JudgeRubric[] = [
     passThreshold: 0.5,
     instruction: [
       "Was the chosen tool the right routing call? create_scene = hard cut to a genuinely NEW world; update_scene =",
-      "EVOLVE the current world; observe.pass = no actionable visual change (filler, logistics, self-correction,",
-      "repetition, or no new durable anchor). Given the latest speech and the previous scene, score 1.0 correct, 0.5",
-      "defensible, 0.0 wrong. Judge only the routing choice, not the wording quality."
+      "EVOLVE the current world. The live contract always acts: for filler, logistics, self-correction, repetition,",
+      "or no new durable anchor, the CORRECT call is update_scene as a MINIMAL same-scene evolution (subject,",
+      "setting, and palette preserved; only light/atmosphere/camera/subtle motion may shift). Score 0.0 if such a",
+      "beat changed the subject or hard-cut. observe.pass appears only in historical replays; when present, judge it",
+      "by the old no-actionable-change standard. Given the latest speech and the previous scene, score 1.0 correct,",
+      "0.5 defensible, 0.0 wrong. Judge only the routing choice, not the wording quality."
     ].join(" ")
   }
 ];
