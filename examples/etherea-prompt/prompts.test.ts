@@ -103,7 +103,10 @@ describe("ETHEREA_SYSTEM_PROMPT", () => {
     assert.match(prompt, /Select exactly one eligible tool/);
     assert.match(prompt, /video\.create_scene/);
     assert.match(prompt, /video\.update_scene/);
-    assert.match(prompt, /observe\.pass/);
+    // Always-act contract: filler routes to a minimal same-scene evolution,
+    // never to a pass (the deployment disables observe.pass).
+    assert.match(prompt, /smallest honest same-scene evolution/i);
+    assert.doesNotMatch(prompt, /observe\.pass/);
     assert.match(prompt, /Presentation context matters/);
     assert.match(prompt, /FLUX\.2 Klein receives exactly what you write/);
     assert.ok(prompt.length < 5000);
@@ -146,24 +149,28 @@ describe("ETHEREA_SYSTEM_PROMPT", () => {
     assert.match(prompt, /does not change the visual scene by itself/i);
   });
 
-  it("tells the model to pass when update_scene is unavailable after repeated updates", () => {
+  it("always acts: scene tools only, complete prompts, no pass instructions", () => {
     const prompt = ethereaSystemPromptForCue({
       createSceneTool: "video.create_scene",
       updateSceneTool: "video.update_scene"
     });
 
-    assert.match(prompt, /update_scene is unavailable after repeated same-world updates/i);
-    assert.match(prompt, /observe\.pass unless the newest cue genuinely requires a hard cut/i);
+    assert.match(prompt, /Always call a scene tool with a complete prompt/i);
+    assert.match(prompt, /never return an empty prompt/i);
+    assert.doesNotMatch(prompt, /observe\.pass/);
   });
 
-  it("tells the model what to do when pass is unavailable after repeated passes", () => {
+  it("routes idea-free beats to the smallest same-scene evolution", () => {
     const prompt = ethereaSystemPromptForCue({
       createSceneTool: "video.create_scene",
       updateSceneTool: "video.update_scene"
     });
 
-    assert.match(prompt, /observe\.pass is unavailable after repeated passes/i);
-    assert.match(prompt, /stable visual anchor/i);
+    // The action boundary's second branch is the minimal evolution, and the
+    // examples route filler there instead of to a pass.
+    assert.match(prompt, /SMALLEST honest same-scene evolution/);
+    assert.match(prompt, /never verbatim/i);
+    assert.match(prompt, /minimal evolution/i);
   });
 
   it("includes current headline context in the user prompt template", () => {
