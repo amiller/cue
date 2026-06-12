@@ -16,6 +16,7 @@
     "mcp": "pnpm --filter @cue/mcp run build && tsx packages/mcp/src/application/cue-mcp.cli.ts",
     "mcp:etherea": "CUE_SERVER_URL=http://localhost:8792 pnpm run mcp",
     "demo:but-coach": "pnpm run server -- examples/but-coach/server.config.ts",
+    "demo:interleave": "tsx examples/interleave-demo/server.ts",
     "playground:etherea": "pnpm run server -- examples/etherea-prompt/server.config.ts",
     "eval:poem": "pnpm build && tsx examples/etherea-prompt/poem-eval.ts",
     "eval:stories": "pnpm build && tsx examples/etherea-prompt/story-eval.ts",

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>interleave — toolsmith × compositor</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+         background: #0b0c10; color: #d7dae0; display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 10px 16px; border-bottom: 1px solid #1e2029; display: flex; gap: 10px; align-items: center; }
+  header b { color: #8ad; } header .sub { color: #6b7080; font-size: 12px; margin-right: auto; }
+  header input { background: #15171f; border: 1px solid #2a2e3b; color: #e6e9ef; border-radius: 6px; padding: 7px 10px; font: inherit; width: 320px; }
+  header button { border: 0; border-radius: 6px; padding: 7px 15px; font: inherit; font-weight: 700; cursor: pointer; background: #2b6; color: #06210f; }
+  header button.on { background: #c0524a; color: #fff; }
+  header button.ghost { background: #15171f; color: #9aa3b2; border: 1px solid #2a2e3b; font-weight: 400; }
+
+  .main { flex: 1; display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
+  .panel { border-right: 1px solid #1e2029; display: flex; flex-direction: column; min-height: 0; }
+  .panel h3 { margin: 0; padding: 8px 14px; font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: #c9a227; border-bottom: 1px solid #16181f; display: flex; justify-content: space-between; }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: #2a2e3b; align-self: center; }
+  .pulse.live { background: #c9a227; animation: blink .8s infinite; } @keyframes blink { 50% { opacity: .25; } }
+  .build { font-size: 11px; color: #5d6470; white-space: pre-wrap; padding: 8px 14px; max-height: 130px; overflow: hidden; border-bottom: 1px solid #16181f; min-height: 60px; }
+  .tools { flex: 1; overflow-y: auto; padding: 8px 14px; }
+  .tool { background: #14161d; border: 1px solid #232734; border-left: 3px solid #7ad9a5; border-radius: 6px; padding: 7px 9px; margin-bottom: 7px; cursor: pointer; }
+  .tool.flash { animation: f .6s ease; } @keyframes f { from { background: #1f3a2c; } }
+  .tool .nm { color: #7ad9a5; } .tool .pr { color: #6b7080; font-size: 11px; } .tool .ds { color: #aab2c0; font-size: 12px; }
+  .tool pre { display: none; white-space: pre-wrap; font-size: 10.5px; color: #8fa6bd; margin: 6px 0 0; background: #0a0c10; padding: 6px; border-radius: 4px; }
+  .tool.open pre { display: block; }
+
+  .stage { display: flex; flex-direction: column; min-height: 0; }
+  #canvas { flex: 1; width: 100%; background: #000; display: block; min-height: 0; }
+  .strip { border-top: 1px solid #1e2029; padding: 7px 14px; font-size: 12px; color: #9aa3b2; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 34px; }
+  .strip .lab { color: #5f8fe0; text-transform: uppercase; font-size: 10px; letter-spacing: .08em; }
+  .layer { background: #16181f; border: 1px solid #2a2e3b; border-radius: 4px; padding: 2px 7px; }
+  .layer b { color: #e6e9ef; } .layer span { color: #6b7080; }
+  #status { color: #6b7080; margin-left: auto; font-size: 11px; }
+  body.stage header, body.stage .panel, body.stage .strip { display: none; }
+  body.stage .main { grid-template-columns: 1fr; }
+  body.stage #canvas { height: 100vh; }
+</style>
+</head>
+<body>
+<header>
+  <b>interleave</b>
+  <span class="sub" id="models">…</span>
+  <input id="mood" placeholder="mood — e.g. deep sea bioluminescence" />
+  <button id="toggle">▶ run</button>
+  <button class="ghost" id="reset">reset</button>
+</header>
+
+<div class="main">
+  <section class="panel">
+    <h3><span>Toolsmith — builds &amp; tests layer tools</span><span class="pulse" id="smith-pulse"></span></h3>
+    <div class="build" id="build"></div>
+    <div class="tools" id="tools"></div>
+  </section>
+  <section class="stage">
+    <canvas id="canvas"></canvas>
+    <div class="strip">
+      <span class="lab">compositor</span>
+      <span class="pulse" id="comp-pulse"></span>
+      <div id="stack"></div>
+      <span id="status"></span>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+fetch("/config").then(r => r.json()).then(c => $("models").textContent = `smith=${c.toolsmith} · comp=${c.compositor}`);
+
+const registry = new Map();   // name -> { fn, params, desc, defaults }
+let layers = [];              // [{ tool, target:{}, cur:{} }]
+
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+let W = 0, H = 0, dpr = Math.min(2, window.devicePixelRatio || 1);
+function resize() {
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+
+const t0 = performance.now();
+function frame() {
+  const t = (performance.now() - t0) / 1000;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.globalAlpha = 1; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  for (const L of layers) {
+    const tool = registry.get(L.tool);
+    if (!tool) continue;
+    for (const k in L.target) {
+      const tg = L.target[k];
+      if (!Number.isFinite(tg)) continue;
+      if (!Number.isFinite(L.cur[k])) L.cur[k] = tg;
+      L.cur[k] += (tg - L.cur[k]) * 0.08; // smooth tweak
+    }
+    ctx.save(); ctx.globalAlpha = 1;
+    try { tool.fn(ctx, L.cur, t, W, H); } catch (e) {}
+    ctx.restore();
+  }
+  requestAnimationFrame(frame);
+}
+
+function addTool(tool, updated) {
+  let fn;
+  try { fn = new Function("return (" + tool.draw + ")")(); } catch (e) { return; }
+  const defaults = Object.fromEntries(tool.params.map(p => [p.name, p.default]));
+  registry.set(tool.name, { fn, params: tool.params, desc: tool.desc, defaults });
+  let el = document.querySelector(`.tool[data-n="${tool.name}"]`);
+  if (!el) {
+    el = document.createElement("div"); el.className = "tool"; el.dataset.n = tool.name;
+    el.onclick = () => el.classList.toggle("open");
+    $("tools").prepend(el);
+  }
+  el.innerHTML = `<div class="nm">${tool.name}${updated ? " ↻" : ""}</div><div class="ds">${tool.desc || ""}</div>` +
+    `<div class="pr">${tool.params.map(p => p.name).join(" · ")}</div><pre>${tool.draw.replace(/</g, "&lt;")}</pre>`;
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+
+function setComposition(newLayers) {
+  const pool = layers.slice();
+  layers = newLayers.map(l => {
+    const tool = registry.get(l.tool);
+    const target = { ...(tool ? tool.defaults : {}) };
+    for (const [k, v] of Object.entries(l.params || {})) {
+      const n = +v; if (!Number.isFinite(n)) continue;
+      const m = tool && tool.params.find(p => p.name === k);
+      target[k] = m ? Math.max(m.min, Math.min(m.max, n)) : n;
+    }
+    const i = pool.findIndex(p => p.tool === l.tool);
+    const cur = i >= 0 ? pool.splice(i, 1)[0].cur : { ...target };
+    for (const k in target) if (!(k in cur)) cur[k] = target[k];
+    return { tool: l.tool, target, cur };
+  });
+  $("stack").innerHTML = newLayers.map(l =>
+    `<span class="layer"><b>${l.tool}</b> <span>${Object.entries(l.params || {}).map(([k, v]) => `${k}:${(+v).toFixed?.(1) ?? v}`).join(" ")}</span></span>`
+  ).join("");
+}
+
+let ctrl = null, manualStop = false;
+const stage = new URLSearchParams(location.search).has("stage");
+async function start() {
+  manualStop = false;
+  ctrl = new AbortController();
+  $("toggle").textContent = "■ stop"; $("toggle").classList.add("on");
+  $("smith-pulse").classList.add("live"); $("comp-pulse").classList.add("live");
+  try {
+    const resp = await fetch("/weave", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mood: $("mood").value.trim() }), signal: ctrl.signal });
+    const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = "";
+    while (true) {
+      const { done, value } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split("\n\n"); buf = parts.pop();
+      for (const part of parts) {
+        const line = part.split("\n").find(l => l.startsWith("data:")); if (!line) continue;
+        const ev = JSON.parse(line.slice(5).trim());
+        if (ev.type === "turn-start" && ev.who === "toolsmith") $("build").textContent = "";
+        else if (ev.type === "build-delta") { $("build").textContent += ev.text; }
+        else if (ev.type === "tool") addTool(ev.tool, ev.updated);
+        else if (ev.type === "composition") setComposition(ev.layers);
+        else if (ev.type === "status") $("status").textContent = ev.text;
+        else if (ev.type === "error") $("status").textContent = "⚠ " + ev.error;
+      }
+    }
+  } catch (e) {}
+  stopUI();
+  if (stage && !manualStop) setTimeout(start, 1500); // keep the projector alive across drops/restarts
+}
+function stopUI() { $("toggle").textContent = "▶ run"; $("toggle").classList.remove("on"); $("smith-pulse").classList.remove("live"); $("comp-pulse").classList.remove("live"); ctrl = null; }
+function stop() { manualStop = true; if (ctrl) ctrl.abort(); fetch("/stop", { method: "POST" }).catch(() => {}); }
+$("toggle").onclick = () => { if (ctrl) stop(); else start(); };
+
+let moodTimer;
+$("mood").addEventListener("input", () => {
+  clearTimeout(moodTimer);
+  moodTimer = setTimeout(() => fetch("/mood", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: $("mood").value.trim() }) }).catch(() => {}), 400);
+});
+$("reset").onclick = async () => {
+  stop(); await new Promise(r => setTimeout(r, 300));
+  await fetch("/reset", { method: "POST" });
+  registry.clear(); layers = []; $("tools").innerHTML = ""; $("build").textContent = ""; $("stack").innerHTML = ""; $("status").textContent = "";
+};
+
+addEventListener("keydown", (e) => {
+  if (e.key === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  if (e.key === "s") { document.body.classList.toggle("stage"); resize(); }
+});
+resize(); requestAnimationFrame(frame);
+if (stage) { document.body.classList.add("stage"); resize(); setTimeout(start, 150); }  // projector: auto-run fullscreen
+</script>
+</body>
+</html>
