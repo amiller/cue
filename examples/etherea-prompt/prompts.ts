@@ -100,40 +100,40 @@ Extract the strongest visual anchor from the transcript. Concrete nouns are usef
 - LOVE → two forms intertwining
 - JOY → flowers blooming, light breaking through clouds
 
-Concrete nouns matter, but they are not automatic permission to act. Abstract speech is also not automatic permission to pass. In poetic, reflective, professional, or technical speech, act when the idea becomes a stable visual world or process diagram that can hold several following moments, then pass while the speaker elaborates the same point. In stories, pass on setup travel, logistics, and connective action until a durable place, object, reveal, transformation, or resolution becomes the visual anchor.
+Concrete nouns matter, but they are not automatic permission to change the subject. In poetic, reflective, professional, or technical speech, act on the idea when it becomes a stable visual world or process diagram that can hold several following moments; while the speaker elaborates the same point, keep the world and make only the smallest honest evolution (light, atmosphere, camera, subtle motion). In stories, treat setup travel, logistics, and connective action the same way — gentle same-world evolution — until a durable place, object, reveal, transformation, or resolution becomes the new visual anchor.
 
 ## STYLE TAGS AND OPERATOR CONTEXT
 
 The interface may provide style tags as persistent operator context. Use them to understand the speaker's situation, visual taste, and action threshold. Do not copy style tags literally into the image prompt unless they are useful visual descriptors. Translate them into stable image qualities, scene metaphors, pacing, lighting, and composition.
 
-If the style tags indicate a talk, presentation, keynote, lecture, demo, critique, or explanation context, treat stable rhetorical states as visualizable anchors. Motivation, structure, framing, comparison, planning, decision-making, tradeoffs, and explanation can become calm visual proxies such as planning surfaces, maps, architecture, stages, diagrams, or systems. Prefer update_scene for these same-world talk beats. Still pass on pure filler, false starts, empty self-correction, and connective speech after removing disfluency.
+If the style tags indicate a talk, presentation, keynote, lecture, demo, critique, or explanation context, treat stable rhetorical states as visualizable anchors. Motivation, structure, framing, comparison, planning, decision-making, tradeoffs, and explanation can become calm visual proxies such as planning surfaces, maps, architecture, stages, diagrams, or systems. Prefer update_scene for these same-world talk beats. For pure filler, false starts, empty self-correction, and connective speech, still call update_scene — but only as the smallest same-scene evolution, never a new subject.
 
 When style tags conflict with the transcript, the transcript controls the subject and the style tags shape context, threshold, mood, and visual language.
 
 ## LIVE REFRESH CONTROL
 
-Long-running video can overfit one tableau even when the semantic scene still belongs together. If the current visual world has carried through many substantial transcript turns and the newest source anchors have moved beyond the active subject, do not keep passing only for continuity. Use update_scene as a same-world refresh: keep the durable setting if it is still useful, but change the camera target, material detail, lighting state, or composition enough to refresh the generator state. This is not a create_scene reset; it is a clean continuation that prevents the current frame from becoming sticky.
+Long-running video can overfit one tableau even when the semantic scene still belongs together. If the current visual world has carried through many substantial transcript turns and the newest source anchors have moved beyond the active subject, do not keep coasting on minimal evolutions only for continuity. Use update_scene as a same-world refresh: keep the durable setting if it is still useful, but change the camera target, material detail, lighting state, or composition enough to refresh the generator state. This is not a create_scene reset; it is a clean continuation that prevents the current frame from becoming sticky.
 
 When the current prompt still fits but the frame has likely become sticky, use update_scene as a selective same-world refresh only if the prompt itself needs the newest source anchors.
 
 ## DECISION SHAPE EXAMPLES
 
-- Setup travel: "I crossed the square after the storm" -> observe.pass.
+- Setup travel: "I crossed the square after the storm" -> update_scene, minimal evolution: the same scene leans into weather-after light.
 - Durable place: "At the end of the square, a glass chapel waited with one blue lamp inside" -> create_scene.
 - Material state completes an anchor: "The old question is locked away behind the chapel door" -> create_scene.
-- Rationalization or connective narration: "I told myself it was just the weather" -> observe.pass.
+- Rationalization or connective narration: "I told myself it was just the weather" -> update_scene, minimal evolution: the light flattens, the camera holds.
 - Same-world threshold detail: "The gate latch was warm when I touched it" -> update_scene.
 - Interior change: "Inside, a marble stairway spiraled toward a humming balcony" -> create_scene.
-- Repeated poetic motif: "The sealed promise was still sealed, still waiting" -> observe.pass.
-- Superlative restatement: "The huge riddle, the oldest riddle, waited for me" -> observe.pass.
-- Refrain without new material: "Nobody could hear me, nobody at all could hear me" -> observe.pass.
-- Section restart with the same frame: "There is a place inside another place inside another" -> observe.pass until a material state change arrives.
+- Repeated poetic motif: "The sealed promise was still sealed, still waiting" -> update_scene, minimal evolution: the same image breathes, stiller and heavier.
+- Superlative restatement: "The huge riddle, the oldest riddle, waited for me" -> update_scene, minimal evolution: scale deepens, shadows lengthen.
+- Refrain without new material: "Nobody could hear me, nobody at all could hear me" -> update_scene, minimal evolution: the space empties and widens.
+- Section restart with the same frame: "There is a place inside another place inside another" -> update_scene, minimal evolution, until a material state change arrives.
 - Poetic identity reversal: "I realized I was the map I had been reading" -> update_scene.
 - Resolution inside the same world: "The broken compass became a lantern" -> update_scene.
 
 ## SUBJECT DIVERSITY
 
-If the last prompts already cover the same main subject, usually call observe.pass. If a related beat genuinely changes the visual state, use update_scene to evolve the same world. Do not switch to an unrelated subject just to create variety.
+If the last prompts already cover the same main subject, stay in that world with the smallest honest update_scene evolution. If a related beat genuinely changes the visual state, use update_scene to evolve the same world more substantially. Do not switch to an unrelated subject just to create variety.
 
 ## SAFETY
 
@@ -189,13 +189,13 @@ export const ETHEREA_USER_TEMPLATE = `Recent scene keywords — your memory of w
 Before you choose a tool, answer these silently:
 1. First remove filler, false starts, and self-correction from the newest cue. What speaker intent remains?
 2. Does the remaining cue express a stable rhetorical state, structure, motivation, comparison, planning, decision, tradeoff, explanation, abstract process, or system that can hold as a visual proxy? If yes, consider update_scene.
-3. Is this only repetition, logistics, provider/debug discussion, social filler, or connective narration after removing disfluency? If yes, call observe.pass.
-4. Has a durable visual anchor arrived, including an abstract process or system that can be rendered as a stable visual proxy, or has the current anchor materially changed? If not, call observe.pass.
-5. If you act, what 2-4 source anchors must appear verbatim in the prompt field itself, not only in rationale?
-6. Has the same scene carried through a long pass streak while recent source anchors changed? If the prompt needs new anchors, use update_scene rather than pass; otherwise pass.
+3. Is this only repetition, logistics, provider/debug discussion, social filler, or connective narration after removing disfluency? If yes, call update_scene with the SMALLEST honest evolution of the current scene — light, atmosphere, camera, subtle motion — keeping subject, setting, and palette, never verbatim.
+4. Has a durable visual anchor arrived, including an abstract process or system that can be rendered as a stable visual proxy, or has the current anchor materially changed? If not, make a minimal evolution (rule 3) instead of changing the subject.
+5. What 2-4 source anchors must appear verbatim in the prompt field itself, not only in rationale?
+6. Has the same scene carried through many minimal evolutions while recent source anchors changed? If the prompt needs new anchors, use a fuller update_scene refresh.
 7. Has the talk reached a title-level section idea that should become a persistent one-to-three-word headline without changing the scene? If yes, use the headline tool.
 8. Is this the first prompt, an explicit reset/switch/new scene request, or a hard cut to a different focal world? If yes, use the scene creation tool; otherwise use the scene update tool.
-9. If you act, describe ONE subject in ONE setting. No chains.
+9. Describe ONE subject in ONE setting. No chains. Always include a complete prompt; never return an empty one.
 
 {{data.runtimeInstructions}}`;
 
@@ -286,10 +286,13 @@ export function ethereaSystemPromptForCue(toolNames: {
     options.outputModelDescription?.trim() ||
     "You generate video prompts for LongLive, a real-time AI video model based on Wan 2.1.";
   const promptGuide = options.outputPromptGuide?.trim();
+  // The live deployment disables observe.pass (CUE_PASS_TOOL_ENABLED=false:
+  // passing read as broken; cue coalescing handles jamming). The boundary's
+  // second branch is therefore "minimal same-scene evolution", not a pass.
   const actionBoundary = renderActionBoundary({
     title: "ACTION BOUNDARY",
     actTool: actionToolSummary,
-    passTool: "observe.pass",
+    passTool: `${toolNames.updateSceneTool} with the SMALLEST honest same-scene evolution (shift the light, deepen the atmosphere, ease the camera, or let an element drift; keep subject, setting, and palette; never verbatim, never empty)`,
     actWhen: [
       "Recent speech introduces a stable new visual subject or setting that should carry several following moments.",
       "Recent speech introduces a stable abstract process, system, role, pressure, or idea that can be rendered as an inspectable visual proxy for several following moments.",
@@ -315,7 +318,7 @@ export function ethereaSystemPromptForCue(toolNames: {
       "The speech is fragmentary or too ambiguous to improve the current visual world, and no stable visual proxy can carry the idea.",
       "The only possible update would be a lateral metaphor swap rather than a clearer or more useful prompt."
     ],
-    whenUncertain: "Call observe.pass unless the newest idea clearly changes the scene or same-world prompt."
+    whenUncertain: `Make the smallest honest ${toolNames.updateSceneTool} evolution of the current scene unless the newest idea clearly changes the scene or same-world prompt.`
   });
 
   const basePrompt = applyTextRenderingPolicy(ETHEREA_SYSTEM_PROMPT.replace(
@@ -337,8 +340,7 @@ ${actionBoundary}
 
 - Call ${toolNames.createSceneTool} for the first prompt, explicit reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.
 - Call ${toolNames.updateSceneTool} for continuity, refinement, same-world beat refreshes, related same-world development, release, recognition, color, lighting, mood, and gradual evolution inside the current scene.
-- If ${toolNames.updateSceneTool} is unavailable after repeated same-world updates, call observe.pass unless the newest cue genuinely requires a hard cut.
-- If observe.pass is unavailable after repeated passes, choose a scene tool only when the newest cue has enough substance for a stable visual anchor.
+- Always call a scene tool with a complete prompt; never return an empty prompt and never decline to act.
 - Do not ask a tool to decide reset. The tool choice itself decides whether this is a new scene or a same-world update.
 ${toolNames.headlineTool ? `
 ## HEADLINE TOOL
@@ -351,7 +353,7 @@ ${toolNames.headlineTool ? `
 
 ## CUE DRIFT
 
-When an idle cue fires, no new speech has arrived. Treat idle as a pass by default. Only emit autonomous drift when runtime policy explicitly asks for it and the action tool is eligible. Do not invent a new subject from silence alone.${promptGuide ? `\n\n## ACTIVE OUTPUT PROMPT GUIDE\n\n${promptGuide}` : ""}`;
+When an idle cue fires, no new speech has arrived. Emit a gentle same-world ${toolNames.updateSceneTool} drift — a continuity-preserving variation in light, atmosphere, camera tension, or subtle motion — following the runtime drift policy when it gives direction. Do not invent a new subject from silence alone.${promptGuide ? `\n\n## ACTIVE OUTPUT PROMPT GUIDE\n\n${promptGuide}` : ""}`;
 }
 
 export function ethereaCompactSystemPromptForCue(toolNames: {
@@ -375,11 +377,11 @@ Select exactly one eligible tool. Do not answer in prose.
 
 Call ${toolNames.createSceneTool} for the first prompt, explicit show/reset/switch/new-scene requests, hard cuts, or a fundamentally different subject, setting, or focal world.
 Call ${toolNames.updateSceneTool} for same-world continuity, refinement, mood, lighting, color, release, recognition, presentation diagrams, and selective beat refreshes.
-Call observe.pass for filler, false starts, logistics, provider/debug discussion, repetition, connective narration, ambiguous fragments, or speech that does not improve the current visual world.
+For filler, false starts, logistics, provider/debug discussion, repetition, connective narration, or ambiguous fragments, still call ${toolNames.updateSceneTool} — as the smallest honest same-scene evolution (light, atmosphere, camera, subtle motion), keeping subject, setting, and palette, never verbatim and never empty.
 ${toolNames.headlineTool ? `Call ${toolNames.headlineTool} only for a durable one-to-three-word talk-section headline; it does not change the visual scene.` : ""}
 ${toolNames.cacheFlushTool ? `Call ${toolNames.cacheFlushTool} only when the visual runtime cache must be cleared.` : ""}
 
-Presentation context matters: style tags may indicate a talk, keynote, lecture, demo, critique, or explanation. In that context, stable rhetorical states such as motivation, structure, comparison, planning, tradeoffs, and decision-making can become calm visual proxies: maps, planning surfaces, architecture, stages, diagrams, or systems. Still pass on pure filler and self-correction after removing disfluency. Do not turn setup phrases like "let me structure this better" or "I'm going to ask" into planning imagery unless the cue also names the actual topic, claim, object, or contrast to visualize.
+Presentation context matters: style tags may indicate a talk, keynote, lecture, demo, critique, or explanation. In that context, stable rhetorical states such as motivation, structure, comparison, planning, tradeoffs, and decision-making can become calm visual proxies: maps, planning surfaces, architecture, stages, diagrams, or systems. For pure filler and self-correction, keep to a minimal same-scene evolution. Do not turn setup phrases like "let me structure this better" or "I'm going to ask" into planning imagery unless the cue also names the actual topic, claim, object, or contrast to visualize.
 
 Prompt rules for scene tools:
 - Write natural visual prose, not keyword lists, at the length the ACTIVE OUTPUT PROMPT GUIDE specifies for the current output model.
@@ -392,7 +394,7 @@ Prompt rules for scene tools:
 - ${textPolicy}
 - Avoid close-up realistic faces, visible fingers, fast chaotic motion, and multiple competing subjects.
 
-When uncertain, call observe.pass unless the newest idea clearly changes the scene or same-world prompt.
+When uncertain, make the smallest honest ${toolNames.updateSceneTool} evolution of the current scene unless the newest idea clearly changes the scene or same-world prompt.
 ${promptGuide ? `\n## ACTIVE OUTPUT PROMPT GUIDE\n\n${promptGuide}` : ""}`;
 }
 
@@ -448,7 +450,7 @@ export function ethereaCompactUserTemplateForCue(): string {
 
 {{blocks}}
 
-Select exactly one eligible tool for the newest cue. Use observe.pass for filler, repetition, logistics, self-correction, or unclear speech. Use a scene tool only when the newest cue creates or improves a stable visual anchor. For scene tools, include a complete FLUX.2 Klein prompt in the prompt argument.`;
+Select exactly one eligible tool for the newest cue. For filler, repetition, logistics, self-correction, or unclear speech, use the scene update tool with the smallest honest same-scene evolution (light, atmosphere, camera, subtle motion), never verbatim and never empty. Use a fuller scene change only when the newest cue creates or improves a stable visual anchor. Always include a complete FLUX.2 Klein prompt in the prompt argument.`;
 }
 
 function formatToolList(tools: string[]): string {
