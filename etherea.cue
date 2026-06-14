@@ -187,7 +187,7 @@
     },
     {
       "type": "word_count",
-      "threshold": 24
+      "threshold": 7
     },
     {
       "type": "interval",
