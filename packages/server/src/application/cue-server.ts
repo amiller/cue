@@ -1377,6 +1377,11 @@ function cueTypeCatalog(): JsonObject {
       description: "Fire when a transcript segment appears to complete a sentence or clause.",
       patchExample: { type: "punctuation", pattern: "[.!?]$" }
     },
+    comma: {
+      description:
+        "Fire when a final transcript segment contains a comma (a sentence-internal clause boundary) — finer than sentence-ending punctuation. Pattern and cooldownSeconds are configurable.",
+      patchExample: { type: "comma", cooldownSeconds: 0 }
+    },
     word_count: {
       description: "Fire after enough transcript words have accumulated since the previous word-count cue.",
       patchExample: { type: "word_count", threshold: 24, finalOnly: false }

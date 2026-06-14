@@ -183,6 +183,9 @@
       "type": "punctuation"
     },
     {
+      "type": "comma"
+    },
+    {
       "type": "word_count",
       "threshold": 24
     },
@@ -223,6 +226,7 @@
           "speaker_turn",
           "signal_threshold",
           "punctuation",
+          "comma",
           "word_count",
           "interval",
           "idle"
@@ -230,6 +234,7 @@
       },
       "triggers": [
         "punctuation",
+        "comma",
         "word_count",
         "interval",
         "idle",
@@ -240,7 +245,8 @@
         "speaker_turn",
         "speaker_word",
         "signal_threshold"
-      ]
+      ],
+      "coalesceWindowSeconds": 3
     }
   ],
   "tools": [

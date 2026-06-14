@@ -767,10 +767,19 @@ export default {
     const program = manifestPromptProgram();
     const triggerNames = programTriggerNames(program, [
       "punctuation",
+      "comma",
       "word_count",
       "interval",
       "idle"
     ]);
+    // Decision coalesce window: at most one LLM decision per N seconds. Cues that
+    // fire inside the window are dropped, but the next decision reads the
+    // accumulated transcript so their content still lands. Env override wins, then
+    // the manifest program field, else 3s.
+    const coalesceWindowSeconds =
+      numberFromEnv("CUE_DECISION_COALESCE_SECONDS") ??
+      numberFrom(program.coalesceWindowSeconds) ??
+      3;
     return new CueHarness({
       sessionId,
       cues: buildCuePoliciesFromConfig(manifestCueConfigs()),
@@ -780,7 +789,8 @@ export default {
           llmProvider,
           allowedTools: manifestAllowedTools(program, [...ACTION_TOOL_NAMES]),
           activationPolicy: manifestActivationPolicy(program),
-          triggers: [Triggers.onCue(...triggerNames)]
+          triggers: [Triggers.onCue(...triggerNames)],
+          coalesceWindowSeconds
         }
       ],
       tools: [

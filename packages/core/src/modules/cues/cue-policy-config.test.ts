@@ -51,6 +51,20 @@ test("legacy heartbeat and hook builders preserve keyword meaning", () => {
   assert.equal(hookPolicies[0]?.maybeCue(observation, state)?.metadata?.cueKind, "event");
 });
 
+test("buildCuePolicyFromConfig builds a comma clause-boundary cue", () => {
+  const policy = buildCuePolicyFromConfig({ type: "comma" });
+  assert.equal(policy?.name, "comma");
+
+  const state = new ConversationState();
+  const withComma = transcriptObservation("first, then second", { timestamp: 1 });
+  state.appendObservation(withComma);
+  assert.equal(policy?.maybeCue(withComma, state)?.name, "comma");
+
+  const noComma = transcriptObservation("no clause here", { timestamp: 2 });
+  state.appendObservation(noComma);
+  assert.equal(policy?.maybeCue(noComma, state), undefined);
+});
+
 test("buildCuePolicyFromConfig rejects unknown or incomplete cue config", () => {
   assert.equal(buildCuePolicyFromConfig({ type: "manual", enabled: false }), undefined);
   assert.throws(() => buildCuePolicyFromConfig({ type: "unknown" }), /Unknown cue type/);

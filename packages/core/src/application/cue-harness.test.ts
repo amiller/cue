@@ -52,6 +52,38 @@ test("CueHarness exposes observe.pass by default", async () => {
   assert.deepEqual(result.toolResults[0]?.actions, []);
 });
 
+test("CueHarness coalesceWindowSeconds caps decisions to one per window", async () => {
+  let calls = 0;
+  const model: LLMProvider = {
+    infer() {
+      calls += 1;
+      return [{ tool: "observe.pass", arguments: { reason: "noted" } }];
+    }
+  };
+  const harness = new CueHarness({
+    cues: [new ManualHeartbeat()],
+    programs: [
+      {
+        name: "throttled",
+        model,
+        triggers: [Triggers.onCue("manual")],
+        coalesceWindowSeconds: 3
+      }
+    ]
+  });
+
+  await harness.ingest(transcriptObservation("one", { timestamp: 0 })); // fires
+  await harness.ingest(transcriptObservation("two", { timestamp: 1 })); // within window -> skipped
+  await harness.ingest(transcriptObservation("three", { timestamp: 2.5 })); // within window -> skipped
+  assert.equal(calls, 1);
+
+  await harness.ingest(transcriptObservation("four", { timestamp: 3 })); // window elapsed -> fires
+  assert.equal(calls, 2);
+
+  await harness.ingest(transcriptObservation("five", { timestamp: 4 })); // within new window -> skipped
+  assert.equal(calls, 2);
+});
+
 test("CueHarness records pass decisions as compact spans", async () => {
   const model: LLMProvider = {
     infer() {

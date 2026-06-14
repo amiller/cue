@@ -53,6 +53,12 @@ export interface SemanticProgram {
   description?: string;
   allowedTools?: string[];
   activationPolicy?: ActivationPolicy;
+  // Minimum seconds between LLM decisions for this program (a decision coalesce
+  // window). When set, activations that arrive within the window of the last
+  // decision are skipped — the cues that fired are dropped, but the next decision
+  // reads the accumulated transcript so their content still lands. 0/undefined
+  // disables the throttle (the default; every matching cue runs the program).
+  coalesceWindowSeconds?: number;
 }
 
 export interface EventHandler {
@@ -94,6 +100,9 @@ export class CueHarness {
   readonly eventHandlers: EventHandler[];
   readonly transcriptWindowChars: number;
   readonly toolRegistry: ToolRegistry;
+  // Per-program timestamp (observation clock, seconds) of the last LLM decision,
+  // for the coalesceWindowSeconds decision throttle.
+  private readonly lastDecisionAt = new Map<string, number>();
 
   constructor(options: CueHarnessOptions = {}) {
     this.sessionId = options.sessionId ?? newId();
@@ -175,6 +184,7 @@ export class CueHarness {
 
   reset(): void {
     this.state.reset();
+    this.lastDecisionAt.clear();
   }
 
   private async runPrograms(
@@ -251,6 +261,19 @@ export class CueHarness {
       toolCalls: [],
       toolResults: []
     };
+
+    // Decision coalesce window: cap this program to one LLM decision per
+    // coalesceWindowSeconds. Activations inside the window are skipped here, before
+    // the LLM call — the next decision reads the accumulated transcript, so the
+    // skipped cues' content is not lost.
+    const windowSeconds = program.coalesceWindowSeconds ?? 0;
+    if (windowSeconds > 0) {
+      const last = this.lastDecisionAt.get(program.name);
+      if (last !== undefined && observation.timestamp - last < windowSeconds) {
+        return emitted;
+      }
+      this.lastDecisionAt.set(program.name, observation.timestamp);
+    }
 
     const context: ToolContext = {
       sessionId: this.sessionId,

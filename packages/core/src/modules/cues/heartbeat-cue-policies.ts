@@ -47,6 +47,41 @@ export class PunctuationHeartbeat implements HeartbeatPolicy {
   }
 }
 
+export class CommaHeartbeat implements HeartbeatPolicy {
+  readonly name = "comma";
+  private readonly pattern: RegExp;
+  private lastFire?: number;
+
+  // Sentence-internal clause boundary: fires when a final transcript segment
+  // contains a comma. Finer-grained than PunctuationHeartbeat (which needs a
+  // sentence-ending .!?) — it catches the beats inside long, comma-rich or run-on
+  // utterances that never reach terminal punctuation (dense lyrics, fast speech).
+  // The pattern is overridable (e.g. broaden to clause separators [,;:—]) and an
+  // optional cooldown throttles comma-heavy passages.
+  constructor(pattern = /,/, private readonly options: { cooldownSeconds?: number } = {}) {
+    this.pattern = pattern;
+  }
+
+  maybeFire(observation: Observation): Heartbeat | undefined {
+    if (observation.type !== "transcript.segment") return undefined;
+    if (observation.payload.isFinal === false) return undefined;
+    const text = String(observation.payload.text ?? "");
+    if (!this.pattern.test(text)) return undefined;
+    if (
+      this.lastFire !== undefined &&
+      observation.timestamp - this.lastFire < (this.options.cooldownSeconds ?? 0)
+    ) {
+      return undefined;
+    }
+    this.lastFire = observation.timestamp;
+    return heartbeat(this.name, "clause boundary", observation);
+  }
+
+  maybeCue(observation: Observation): Heartbeat | undefined {
+    return this.maybeFire(observation);
+  }
+}
+
 export class WordCountHeartbeat implements HeartbeatPolicy {
   readonly name = "word_count";
   private lastCount = 0;

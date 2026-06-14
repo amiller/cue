@@ -1,4 +1,5 @@
 import {
+  CommaHeartbeat,
   CuePolicy,
   HeartbeatPolicy,
   IdleCue,
@@ -47,6 +48,7 @@ export function buildCuePolicyFromConfig(config: unknown): CuePolicy | undefined
 
   switch (type) {
     case "punctuation":
+    case "comma":
     case "word_count":
     case "interval":
     case "idle":
@@ -76,6 +78,10 @@ export function buildHeartbeatPolicyFromConfig(config: unknown): HeartbeatPolicy
   switch (type) {
     case "punctuation":
       return new PunctuationHeartbeat(regExpValue(record.pattern) ?? undefined);
+    case "comma":
+      return new CommaHeartbeat(regExpValue(record.pattern) ?? undefined, {
+        cooldownSeconds: nonNegativeNumber(record.cooldownSeconds)
+      });
     case "word_count":
       return new WordCountHeartbeat(positiveNumber(record.threshold, 24), {
         finalOnly: booleanValue(record.finalOnly)
