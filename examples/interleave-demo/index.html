@@ -15,19 +15,30 @@
   header button { border: 0; border-radius: 6px; padding: 7px 15px; font: inherit; font-weight: 700; cursor: pointer; background: #2b6; color: #06210f; }
   header button.on { background: #c0524a; color: #fff; }
   header button.ghost { background: #15171f; color: #9aa3b2; border: 1px solid #2a2e3b; font-weight: 400; }
+  header #mic.on { background: #2b6; color: #06210f; border-color: #2b6; font-weight: 700; }
+  header #mic.talking { animation: blink .5s infinite; }
 
   .main { flex: 1; display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
   .panel { border-right: 1px solid #1e2029; display: flex; flex-direction: column; min-height: 0; }
   .panel h3 { margin: 0; padding: 8px 14px; font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: #c9a227; border-bottom: 1px solid #16181f; display: flex; justify-content: space-between; }
   .pulse { width: 8px; height: 8px; border-radius: 50%; background: #2a2e3b; align-self: center; }
   .pulse.live { background: #c9a227; animation: blink .8s infinite; } @keyframes blink { 50% { opacity: .25; } }
-  .build { font-size: 11px; color: #5d6470; white-space: pre-wrap; padding: 8px 14px; max-height: 130px; overflow: hidden; border-bottom: 1px solid #16181f; min-height: 60px; }
-  .tools { flex: 1; overflow-y: auto; padding: 8px 14px; }
+  .feed { flex: 2; overflow-y: auto; padding: 10px 14px; min-height: 0; }
+  .feed .utt { margin: 0 0 8px; font-size: 13.5px; line-height: 1.45; }
+  .feed .utt .c { font-size: 10px; color: #4d5564; margin-right: 6px; vertical-align: 1px; }
+  .panel h3.sub { color: #c9a227; border-top: 1px solid #1e2029; }
+  .gist { font-size: 11px; color: #8ad; font-weight: 400; text-transform: none; letter-spacing: 0; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tools { flex: 1; overflow-y: auto; padding: 8px 14px; min-height: 0; }
   .tool { background: #14161d; border: 1px solid #232734; border-left: 3px solid #7ad9a5; border-radius: 6px; padding: 7px 9px; margin-bottom: 7px; cursor: pointer; }
   .tool.flash { animation: f .6s ease; } @keyframes f { from { background: #1f3a2c; } }
-  .tool .nm { color: #7ad9a5; } .tool .pr { color: #6b7080; font-size: 11px; } .tool .ds { color: #aab2c0; font-size: 12px; }
-  .tool pre { display: none; white-space: pre-wrap; font-size: 10.5px; color: #8fa6bd; margin: 6px 0 0; background: #0a0c10; padding: 6px; border-radius: 4px; }
-  .tool.open pre { display: block; }
+  .tool .nm { color: #7ad9a5; } .tool .pr { color: #6b7080; font-size: 11px; font-weight: 400; }
+  .tool pre { display: block; white-space: pre-wrap; font-size: 10.5px; color: #8fa6bd; margin: 6px 0 0; background: #0a0c10; padding: 6px; border-radius: 4px; max-height: 150px; overflow: auto; }
+  #building { white-space: pre-wrap; font-size: 10.5px; line-height: 1.4; color: #c9a227; background: #0a0c10; border: 1px solid #232734; border-radius: 6px; margin: 0 14px 8px; padding: 7px 9px; max-height: 120px; overflow: auto; display: none; }
+  #building.live { display: block; }
+  .spark { display: flex; gap: 1px; align-items: center; height: 12px; }
+  .spark i { width: 3px; height: 11px; border-radius: 1px; background: #3a3f4d; display: inline-block; }
+  .spark i.ok { background: #7ad9a5; } .spark i.slop { background: #3a3f4d; } .spark i.err { background: #c0524a; height: 6px; }
+  .rightwrap { display: flex; gap: 8px; align-items: center; min-width: 0; }
 
   .stage { display: flex; flex-direction: column; min-height: 0; }
   #canvas { flex: 1; width: 100%; background: #000; display: block; min-height: 0; }
@@ -35,7 +46,9 @@
   .strip .lab { color: #5f8fe0; text-transform: uppercase; font-size: 10px; letter-spacing: .08em; }
   .layer { background: #16181f; border: 1px solid #2a2e3b; border-radius: 4px; padding: 2px 7px; }
   .layer b { color: #e6e9ef; } .layer span { color: #6b7080; }
-  #status { color: #6b7080; margin-left: auto; font-size: 11px; }
+  #cost { margin-left: auto; font-size: 11px; color: #5f6470; font-variant-numeric: tabular-nums; }
+  #cost.hot { color: #e0a05f; } #cost.crit { color: #c0524a; }
+  #status { color: #6b7080; margin-left: 10px; font-size: 11px; }
   body.stage header, body.stage .panel, body.stage .strip { display: none; }
   body.stage .main { grid-template-columns: 1fr; }
   body.stage #canvas { height: 100vh; }
@@ -47,13 +60,18 @@
   <span class="sub" id="models">…</span>
   <input id="mood" placeholder="mood — e.g. deep sea bioluminescence" />
   <button id="toggle">▶ run</button>
+  <button class="ghost" id="mic">🎤 listen</button>
+  <button class="ghost" id="recap">↺ recap</button>
   <button class="ghost" id="reset">reset</button>
+  <button class="ghost" id="pop">⧉ pop out</button>
 </header>
 
 <div class="main">
   <section class="panel">
-    <h3><span>Toolsmith — builds &amp; tests layer tools</span><span class="pulse" id="smith-pulse"></span></h3>
-    <div class="build" id="build"></div>
+    <h3><span>Transcript</span><span class="rightwrap"><span class="spark" id="spark" title="transcription: green=kept · grey=slop · red=failed"></span><span class="gist" id="gist"></span></span></h3>
+    <div class="feed" id="feed"></div>
+    <h3 class="sub"><span>Toolsmith</span><span class="pulse" id="smith-pulse"></span></h3>
+    <pre id="building"></pre>
     <div class="tools" id="tools"></div>
   </section>
   <section class="stage">
@@ -62,6 +80,7 @@
       <span class="lab">compositor</span>
       <span class="pulse" id="comp-pulse"></span>
       <div id="stack"></div>
+      <span id="cost" title="effect render cost — ms/frame · heap MB · live fps"></span>
       <span id="status"></span>
     </div>
   </section>
@@ -73,35 +92,96 @@ fetch("/config").then(r => r.json()).then(c => $("models").textContent = `smith=
 
 const registry = new Map();   // name -> { fn, params, desc, defaults }
 let layers = [];              // [{ tool, target:{}, cur:{} }]
+let currentText = "";         // latest room speech (NEAR whisper), passed to text tools
 
 const canvas = $("canvas"), ctx = canvas.getContext("2d");
 let W = 0, H = 0, dpr = Math.min(2, window.devicePixelRatio || 1);
+let rafHost = window;          // who drives the 60fps loop — swaps to the PiP window when popped out
+let pipWin = null;
 function resize() {
+  const win = canvas.ownerDocument.defaultView || window;   // crisp in whichever window owns the canvas
+  dpr = Math.min(2, win.devicePixelRatio || 1);
   W = canvas.clientWidth; H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 window.addEventListener("resize", resize);
 
+// --- effect cost governance: measure per-layer draw cost, trim hogs, reset when the whole stack is too heavy ---
+const cost = new Map();        // tool -> EMA draw ms/frame
+const banned = new Set();      // tools too heavy to keep rendering
+const MAX_LAYERS = 5;          // hard cap on simultaneous layers
+const BUDGET_MS = 22;          // sustained effect draw budget per frame (keep headroom under 16.7ms*~2)
+const HEAVY_MS = 10;           // a single layer this slow is a hog worth trimming
+const HEAP_MB = 700;           // usedJSHeapSize ceiling (Chrome only) before a hard reset
+let frameMs = 0, fps = 0, overBudget = 0, lastFrameT = 0;
+
 const t0 = performance.now();
 function frame() {
-  const t = (performance.now() - t0) / 1000;
+  const now = performance.now();
+  const t = (now - t0) / 1000;
+  if (lastFrameT) fps = fps * 0.9 + (1000 / Math.max(1, now - lastFrameT)) * 0.1;
+  lastFrameT = now;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalAlpha = 1; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  let total = 0;
   for (const L of layers) {
     const tool = registry.get(L.tool);
-    if (!tool) continue;
+    if (!tool || banned.has(L.tool)) continue;
     for (const k in L.target) {
       const tg = L.target[k];
       if (!Number.isFinite(tg)) continue;
       if (!Number.isFinite(L.cur[k])) L.cur[k] = tg;
       L.cur[k] += (tg - L.cur[k]) * 0.08; // smooth tweak
     }
+    const d0 = performance.now();
     ctx.save(); ctx.globalAlpha = 1;
-    try { tool.fn(ctx, L.cur, t, W, H); } catch (e) {}
+    try { tool.fn(ctx, L.cur, t, W, H, currentText); } catch (e) {}
     ctx.restore();
+    const dt = performance.now() - d0;
+    cost.set(L.tool, (cost.get(L.tool) ?? dt) * 0.85 + dt * 0.15);
+    total += dt;
   }
-  requestAnimationFrame(frame);
+  frameMs = frameMs * 0.9 + total * 0.1;
+  governCost();
+  rafHost.requestAnimationFrame(frame);
+}
+
+let costHud = 0;
+function governCost() {
+  const heap = performance.memory ? performance.memory.usedJSHeapSize / 1048576 : 0;
+  if (++costHud % 15 === 0) {                       // refresh readout ~4x/sec, not every frame
+    const c = $("cost");
+    c.textContent = `${frameMs.toFixed(1)}ms${heap ? ` · ${heap | 0}MB` : ""} · ${fps | 0}fps`;
+    c.className = frameMs > BUDGET_MS ? "crit" : frameMs > BUDGET_MS * 0.7 ? "hot" : "";
+  }
+  if (heap > HEAP_MB) { hardReset(`heap ${heap | 0}MB`); return; }
+  if (frameMs <= BUDGET_MS) { overBudget = 0; return; }
+  if (++overBudget < 45) return;                    // ~0.75s sustained over budget before acting
+  overBudget = 0;
+  let worst = null, wc = 0;
+  for (const L of layers) { const c = cost.get(L.tool) ?? 0; if (!banned.has(L.tool) && c > wc) { wc = c; worst = L.tool; } }
+  if (worst && (wc > HEAVY_MS || layers.length > 1)) {
+    banned.add(worst);
+    layers = layers.filter(L => L.tool !== worst);
+    setStatus(`⚠ trimmed heavy layer ${worst} (${wc.toFixed(1)}ms)`, "#e0a05f");
+  } else {
+    hardReset("stack too heavy");                   // nothing left to trim but still hogging
+  }
+}
+
+let resetting = false;
+function clearStage() {
+  registry.clear(); layers = []; banned.clear(); cost.clear();
+  $("tools").innerHTML = ""; $("stack").innerHTML = ""; resetBuild();
+}
+// wipe the palette + layers and let the toolsmith rebuild a lighter one; keeps the weave running
+function hardReset(reason) {
+  if (resetting) return;
+  resetting = true;
+  clearStage();
+  setStatus(`♻ reset — ${reason}`, "#c0524a");
+  fetch("/reset", { method: "POST" }).catch(() => {}).finally(() => setTimeout(() => (resetting = false), 1500));
 }
 
 function addTool(tool, updated) {
@@ -115,14 +195,30 @@ function addTool(tool, updated) {
     el.onclick = () => el.classList.toggle("open");
     $("tools").prepend(el);
   }
-  el.innerHTML = `<div class="nm">${tool.name}${updated ? " ↻" : ""}</div><div class="ds">${tool.desc || ""}</div>` +
-    `<div class="pr">${tool.params.map(p => p.name).join(" · ")}</div><pre>${tool.draw.replace(/</g, "&lt;")}</pre>`;
+  el.innerHTML = `<div class="nm">${tool.name}${updated ? " ↻" : ""} <span class="pr">${tool.params.map(p => p.name).join(" · ")}</span></div>` +
+    `<pre>${tool.draw.replace(/</g, "&lt;")}</pre>`;
+  el.title = tool.desc || "";
   el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
 }
 
+// live view of the toolsmith writing code — pull the draw fn out of the streaming JSON and unescape it
+let buildBuf = "";
+function resetBuild() { buildBuf = ""; $("building").textContent = ""; $("building").classList.remove("live"); }
+function appendBuild(t) {
+  buildBuf += t;
+  const m = buildBuf.match(/"draw"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  let code = buildBuf;
+  if (m) { try { code = JSON.parse('"' + m[1] + '"'); } catch (e) { code = m[1].replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\"/g, '"'); } }
+  const b = $("building"); b.classList.add("live"); b.textContent = code; b.scrollTop = b.scrollHeight;
+}
+
+const outcomes = [];
+function pushOutcome(o) { outcomes.push(o); if (outcomes.length > 60) outcomes.shift(); $("spark").innerHTML = outcomes.map(x => `<i class="${x}"></i>`).join(""); }
+
 function setComposition(newLayers) {
+  const picked = newLayers.filter(l => !banned.has(l.tool)).slice(0, MAX_LAYERS);
   const pool = layers.slice();
-  layers = newLayers.map(l => {
+  layers = picked.map(l => {
     const tool = registry.get(l.tool);
     const target = { ...(tool ? tool.defaults : {}) };
     for (const [k, v] of Object.entries(l.params || {})) {
@@ -135,7 +231,7 @@ function setComposition(newLayers) {
     for (const k in target) if (!(k in cur)) cur[k] = target[k];
     return { tool: l.tool, target, cur };
   });
-  $("stack").innerHTML = newLayers.map(l =>
+  $("stack").innerHTML = picked.map(l =>
     `<span class="layer"><b>${l.tool}</b> <span>${Object.entries(l.params || {}).map(([k, v]) => `${k}:${(+v).toFixed?.(1) ?? v}`).join(" ")}</span></span>`
   ).join("");
 }
@@ -157,9 +253,9 @@ async function start() {
       for (const part of parts) {
         const line = part.split("\n").find(l => l.startsWith("data:")); if (!line) continue;
         const ev = JSON.parse(line.slice(5).trim());
-        if (ev.type === "turn-start" && ev.who === "toolsmith") $("build").textContent = "";
-        else if (ev.type === "build-delta") { $("build").textContent += ev.text; }
-        else if (ev.type === "tool") addTool(ev.tool, ev.updated);
+        if (ev.type === "tool") { addTool(ev.tool, ev.updated); resetBuild(); }
+        else if (ev.type === "turn-start" && ev.who === "toolsmith") resetBuild();
+        else if (ev.type === "build-delta") appendBuild(ev.text);
         else if (ev.type === "composition") setComposition(ev.layers);
         else if (ev.type === "status") $("status").textContent = ev.text;
         else if (ev.type === "error") $("status").textContent = "⚠ " + ev.error;
@@ -181,14 +277,156 @@ $("mood").addEventListener("input", () => {
 $("reset").onclick = async () => {
   stop(); await new Promise(r => setTimeout(r, 300));
   await fetch("/reset", { method: "POST" });
-  registry.clear(); layers = []; $("tools").innerHTML = ""; $("build").textContent = ""; $("stack").innerHTML = ""; $("status").textContent = "";
+  clearStage(); $("feed").innerHTML = ""; $("gist").textContent = ""; $("status").textContent = "";
+  outcomes.length = 0; $("spark").innerHTML = "";
 };
+
+function setStatus(t, c) { const s = $("status"); s.textContent = t; s.style.color = c || "#6b7080"; }
+function showHeard(j) {
+  const pct = Math.round((j.confidence || 0) * 100);
+  if (j.dropped || pct < 35) setStatus(`· ${pct}% slop ignored${j.text ? " “" + j.text.slice(0, 32) + "”" : ""}`, "#5d6470");
+  else setStatus(`🎤 ${pct}% ${j.text || ""}`, pct > 70 ? "#7ad9a5" : "#c9a227");
+}
+function addUtterance(j) {
+  const pct = Math.round((j.confidence || 0) * 100);
+  const d = document.createElement("div");
+  d.className = "utt";
+  const c = document.createElement("span"); c.className = "c"; c.textContent = pct + "%";
+  const tx = document.createElement("span"); tx.textContent = j.text; tx.style.color = pct > 70 ? "#e6e9ef" : "#aab2c0";
+  d.appendChild(c); d.appendChild(tx);
+  $("feed").appendChild(d);
+  $("feed").scrollTop = $("feed").scrollHeight;
+}
+
+// speech-gated mic (VAD): only send a clip when someone is actually talking, segmented on pauses —
+// far fewer requests (gentler on NEAR), whole-utterance transcripts, and no silence to hallucinate on.
+let micStream = null, micOn = false, audioCtx = null, inflight = 0;
+
+// NEAR whisper can't demux webm; decode the recorded clip and re-encode as 16k mono WAV in the browser
+// (no server-side ffmpeg). Sample rate is free to choose — 16k just keeps the upload small.
+function encodeWav(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) { const s = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  return new Blob([buf], { type: "audio/wav" });
+}
+async function blobToWav(blob) {
+  const decoded = await audioCtx.decodeAudioData(await blob.arrayBuffer());
+  const rate = 16000, frames = Math.ceil(decoded.duration * rate);
+  const off = new OfflineAudioContext(1, frames, rate);
+  const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+  return encodeWav((await off.startRendering()).getChannelData(0), rate);
+}
+async function sendClip(blob) {
+  if (inflight >= 2) return;                     // cap concurrent NEAR calls; drop if backed up
+  inflight++;
+  try {
+    const wav = await blobToWav(blob);
+    const j = await (await fetch("/listen", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: wav })).json();
+    if (j.error) pushOutcome("err");          // NEAR flakes — show it in the waterfall, not as a status dump
+    else {
+      if (j.emphasis) currentText = j.emphasis;
+      if (j.gist) $("gist").textContent = j.tone ? `${j.gist} · ${j.tone}` : j.gist;
+      showHeard(j);
+      if (j.text && !j.dropped) { addUtterance(j); pushOutcome("ok"); }
+      else pushOutcome("slop");
+    }
+  } catch (e) { pushOutcome("err"); } finally { inflight--; }
+}
+async function vadLoop(analyser) {
+  const buf = new Float32Array(analyser.fftSize);
+  const THRESH = 0.012, SILENCE_MS = 800, MIN_MS = 700, MAX_MS = 12000; // tune THRESH per room
+  let rec = null, chunks = [], speaking = false, segStart = 0, lastVoice = 0;
+  while (micOn) {
+    analyser.getFloatTimeDomainData(buf);
+    let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    const rms = Math.sqrt(sum / buf.length), now = performance.now();
+    if (rms > THRESH) {
+      if (!speaking) {
+        speaking = true; segStart = now; chunks = [];
+        try { rec = new MediaRecorder(micStream); } catch (e) { setStatus("⚠ mic: " + e.message, "#e0795f"); micOn = false; break; }
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.start(); $("mic").classList.add("talking");
+      }
+      lastVoice = now;
+    }
+    if (speaking && ((now - lastVoice > SILENCE_MS && now - segStart > MIN_MS) || now - segStart > MAX_MS)) {
+      speaking = false; $("mic").classList.remove("talking");
+      const r = rec, cs = chunks;
+      const done = new Promise((res) => (r.onstop = res));
+      r.stop(); await done;
+      const blob = new Blob(cs);
+      if (blob.size > 1500) sendClip(blob);        // fire-and-forget; VAD keeps the rate low
+    }
+    await new Promise((res) => setTimeout(res, 60));
+  }
+}
+$("mic").onclick = async () => {
+  if (micOn) { micOn = false; micStream && micStream.getTracks().forEach((t) => t.stop()); micStream = null; if (audioCtx) audioCtx.close(); audioCtx = null; $("mic").classList.remove("on", "talking"); return; }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = audioCtx.createMediaStreamSource(micStream);
+    const analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024; src.connect(analyser);
+    micOn = true; $("mic").classList.add("on"); vadLoop(analyser);
+  } catch (e) { setStatus("⚠ mic denied: " + e.message, "#e0795f"); }
+};
+
+$("recap").onclick = async () => {
+  setStatus("…recapping the last 60s", "#9aa3b2");
+  try {
+    const j = await (await fetch("/recap", { method: "POST" })).json();
+    if (j.summary) { if (j.emphasis) currentText = j.emphasis; $("gist").textContent = j.summary; setStatus("↺ recap: " + j.summary, "#8ad"); }
+    else setStatus("(nothing clear heard in the last 60s)", "#5d6470");
+  } catch (e) {}
+};
+
+// Pop the live canvas into a floating Picture-in-Picture window so it can play over your slides.
+// The PiP window stays foreground, so we drive the loop from ITS rAF (the main tab throttles when hidden).
+const popBtn = $("pop");
+async function popOut() {
+  if (pipWin) { pipWin.close(); return; }
+  if (!("documentPictureInPicture" in window)) {       // Firefox/Safari: fall back to video PiP of the canvas
+    try {
+      let v = $("pipvid");
+      if (!v) { v = document.createElement("video"); v.id = "pipvid"; v.muted = true; v.playsInline = true;
+                v.style.cssText = "position:fixed;left:-9999px"; document.body.appendChild(v); }
+      v.srcObject = canvas.captureStream(60); await v.play(); await v.requestPictureInPicture();
+    } catch (e) { alert("Pop-out needs a browser with Picture-in-Picture (Chrome/Edge work best)."); }
+    return;
+  }
+  const r = canvas.getBoundingClientRect();
+  pipWin = await documentPictureInPicture.requestWindow({
+    width: Math.max(320, Math.round(r.width)), height: Math.max(180, Math.round(r.height)),
+  });
+  const st = pipWin.document.createElement("style");
+  st.textContent = "html,body{margin:0;height:100%;background:#000;overflow:hidden}#canvas{width:100vw;height:100vh;display:block;background:#000}";
+  pipWin.document.head.appendChild(st);
+  const slot = document.createComment("canvas");        // remember the exact spot to return it to
+  canvas.replaceWith(slot);
+  pipWin.document.body.appendChild(canvas);
+  rafHost = pipWin; resize();
+  pipWin.addEventListener("resize", resize);
+  popBtn.textContent = "⧉ pop in";
+  pipWin.addEventListener("pagehide", () => {            // window closed → put the canvas back, resume on main rAF
+    slot.replaceWith(canvas);
+    pipWin = null; rafHost = window; resize();
+    popBtn.textContent = "⧉ pop out";
+    window.requestAnimationFrame(frame);
+  });
+}
+popBtn.addEventListener("click", popOut);
 
 addEventListener("keydown", (e) => {
   if (e.key === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   if (e.key === "s") { document.body.classList.toggle("stage"); resize(); }
+  if (e.key === "p") popOut();
 });
-resize(); requestAnimationFrame(frame);
+resize(); rafHost.requestAnimationFrame(frame);
 if (stage) { document.body.classList.add("stage"); resize(); setTimeout(start, 150); }  // projector: auto-run fullscreen
 </script>
 </body>
